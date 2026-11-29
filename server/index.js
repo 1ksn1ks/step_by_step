@@ -4230,6 +4230,7 @@ async function startMonetizeSweep(monetize, config) {
     return () => {};
   }
   let running = false;
+  let lastSweptAt = 0;
   async function sendSurplus(move) {
     if (!move || move.from !== config.appAccount || move.to !== config.coldAccount) {
       throw new Error("sweep");
@@ -4274,8 +4275,10 @@ async function startMonetizeSweep(monetize, config) {
           await sendSurplus(move);
         },
       });
-      if (outcome && outcome.swept) console.log("monetize sweep ok " + String(outcome.tinybar));
-      else if (outcome && outcome.error) console.error("monetize sweep failed " + amount);
+      if (outcome && outcome.swept) {
+        lastSweptAt = Date.now();
+        console.log("monetize sweep ok " + String(outcome.tinybar));
+      } else if (outcome && outcome.error) console.error("monetize sweep failed " + amount);
       else console.log("monetize sweep skipped 0");
     } catch {
       console.error("monetize sweep failed " + amount);
@@ -4283,6 +4286,10 @@ async function startMonetizeSweep(monetize, config) {
   }
   function kick() {
     if (running) return;
+    if (Date.now() - lastSweptAt < 2 * 60 * 1000) {
+      console.log("monetize sweep skipped 0");
+      return;
+    }
     running = true;
     runSweep().catch(() => {
       console.error("monetize sweep failed 0");
