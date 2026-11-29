@@ -8,6 +8,7 @@ import { PrivateKey } from "@hashgraph/sdk";
 import {
   MAX_TINYBAR,
   bareAccount,
+  isPostBody,
   mirrorTxPath,
   normalizeConsensusTs,
   transactionRow,
@@ -21,6 +22,16 @@ const sodium = _sodium;
 
 const HEX = /^[0-9a-fA-F]+$/;
 const HBAR_TINYBAR = 100_000_000n;
+const GATED_MIRROR_CAP = 25;
+const GATED_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "video/webm",
+  "video/mp4",
+  "video/quicktime",
+]);
 // Leave this much in the app wallet. The helper is not on a timer.
 export const SWEEP_KEEP_TINYBAR = 10n * HBAR_TINYBAR;
 
@@ -473,6 +484,243 @@ export function isOwnSealedR2Url(url, base) {
   const rest = path.slice(homePath.length + 1);
   if (!rest || rest.split("/").some((part) => !part || part === "." || part === "..")) return false;
   return SEALED_NAME.test(rest);
+}
+
+// Same decimal parse as hbarToTinybar, without the 0.1 HBAR donation floor.
+function priceHbarTiny(value) {
+  const text = String(value == null ? "" : value).trim();
+  if (!/^\d{1,7}(\.\d{1,8})?$/.test(text)) return null;
+  const [whole, frac = ""] = text.split(".");
+  let tiny;
+  try {
+    tiny = BigInt(whole) * HBAR_TINYBAR + BigInt(frac.padEnd(8, "0"));
+  } catch {
+    return null;
+  }
+  if (tiny < 1n || tiny > MAX_TINYBAR) return null;
+  return tiny;
+}
+
+function gateSource(postBody) {
+  let data = postBody;
+  if (typeof postBody === "string") {
+    try {
+      data = JSON.parse(postBody);
+    } catch {
+      return null;
+    }
+  }
+  if (!data || typeof data !== "object") return null;
+  const marker = data.marker && data.marker.data;
+  const polygon = data.polygon && data.polygon.data;
+  if (marker && typeof marker === "object" && Object.prototype.hasOwnProperty.call(marker, "gate")) {
+    return marker.gate;
+  }
+  if (polygon && typeof polygon === "object" && Object.prototype.hasOwnProperty.call(polygon, "gate")) {
+    return polygon.gate;
+  }
+  return null;
+}
+
+// Missing, public, unknown, and malformed are not real gates.
+export function parseGate(postBody) {
+  const gate = gateSource(postBody);
+  if (!gate || typeof gate !== "object" || Array.isArray(gate)) return { ok: false };
+  const type = String(gate.type == null ? "" : gate.type).trim().toLowerCase();
+  if (type === "token") {
+    const id = bareAccount(gate.id);
+    const min = parseMin(gate.min);
+    if (!id || min == null) return { ok: false };
+    return { ok: true, type, id, min };
+  }
+  if (type === "paid") {
+    const priceTiny = priceHbarTiny(gate.priceHbar);
+    if (priceTiny == null) return { ok: false };
+    return { ok: true, type, priceTiny };
+  }
+  if (type === "allow") {
+    const list = Array.isArray(gate.accounts) ? gate.accounts : [];
+    const accounts = [];
+    for (const entry of list) {
+      const id = bareAccount(entry);
+      if (id) accounts.push(id);
+    }
+    if (!accounts.length) return { ok: false };
+    return { ok: true, type, accounts };
+  }
+  return { ok: false };
+}
+
+function tsAfter(later, earlier) {
+  const [ls, ln] = String(later).split(".");
+  const [es, en] = String(earlier).split(".");
+  let left;
+  let right;
+  try {
+    left = BigInt(ls);
+    right = BigInt(es);
+  } catch {
+    return false;
+  }
+  if (left !== right) return left > right;
+  return String(ln) > String(en);
+}
+
+function jsonValue(body) {
+  if (typeof body === "string") {
+    try {
+      return JSON.parse(body);
+    } catch {
+      return null;
+    }
+  }
+  if (body && typeof body === "object") return body;
+  return null;
+}
+
+function mirrorText(row) {
+  if (!row || row.message == null) return "";
+  try {
+    return Buffer.from(String(row.message), "base64").toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+function positiveSize(value) {
+  const n = typeof value === "number" ? value : NaN;
+  if (!Number.isSafeInteger(n) || n < 1) return 0;
+  return n;
+}
+
+// A second topic message. Fields that fail the shape are not a match.
+function gatedFields(data, messageTs, messagePayer, postTs, postPayer) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  if (isPostBody(data)) return null;
+  const gated = data.gated;
+  if (!gated || typeof gated !== "object" || Array.isArray(gated)) return null;
+  const post = normalizeConsensusTs(gated.post);
+  const ts = normalizeConsensusTs(messageTs);
+  const payer = bareAccount(messagePayer);
+  if (!post || post !== postTs || !ts || !tsAfter(ts, postTs)) return null;
+  if (!payer || payer !== postPayer) return null;
+  const url = typeof gated.url === "string" ? gated.url.trim() : "";
+  const sha256 = typeof gated.sha256 === "string" ? gated.sha256.trim().toLowerCase() : "";
+  const header = typeof gated.header === "string" ? gated.header.trim() : "";
+  const mime = typeof gated.mime === "string" ? gated.mime.trim().toLowerCase() : "";
+  const size = positiveSize(gated.size);
+  if (!url || url.length > 2048) return null;
+  if (!/^[0-9a-f]{64}$/.test(sha256)) return null;
+  if (!header || header.length > 2048) return null;
+  if (!size || !GATED_MIME.has(mime)) return null;
+  return { post, url, sha256, header, size, mime, ts };
+}
+
+function keepLatest(best, next) {
+  if (!next) return best;
+  if (!best || tsAfter(next.ts, best.ts)) return next;
+  return best;
+}
+
+// url, sha256, header, size, and mime come from the topic, never from input.
+export async function findGated(ctx, input) {
+  const spec = input || {};
+  const topic = bareAccount(spec.topicId);
+  const postTs = normalizeConsensusTs(spec.postTs);
+  const payer = bareAccount(spec.payer);
+  if (!topic || !postTs || !payer) return fail("bad post");
+  const hasDb = !!(ctx && ctx.db && typeof ctx.db.prepare === "function");
+  const mirror = ctx && ctx.mirror;
+  const hasMirror = !!(mirror && ctx && typeof ctx.fetchMirror === "function");
+  if (!hasDb && !hasMirror) return fail("mirror", 502);
+  let best = null;
+  if (hasDb) {
+    const rows = ctx.db.prepare(
+      "SELECT payer, body, ts FROM messages WHERE topic_id = ? AND ts > ?"
+    ).all(topic, postTs);
+    for (const row of Array.isArray(rows) ? rows : []) {
+      best = keepLatest(
+        best,
+        gatedFields(jsonValue(row && row.body), row && row.ts, row && row.payer, postTs, payer)
+      );
+    }
+  }
+  if (hasMirror) {
+    let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${postTs}&order=asc&limit=${GATED_MIRROR_CAP}`;
+    const seen = new Set();
+    let count = 0;
+    while (url && count < GATED_MIRROR_CAP && !seen.has(url)) {
+      seen.add(url);
+      const page = await mirrorJson(ctx, url);
+      if (page.error) {
+        if (!best) return page;
+        break;
+      }
+      if (page.missing || !page.json) break;
+      const list = Array.isArray(page.json.messages) ? page.json.messages : [];
+      for (const row of list) {
+        if (count >= GATED_MIRROR_CAP) break;
+        count += 1;
+        best = keepLatest(
+          best,
+          gatedFields(
+            jsonValue(mirrorText(row)),
+            row && row.consensus_timestamp,
+            row && row.payer_account_id,
+            postTs,
+            payer
+          )
+        );
+      }
+      const link = page.json.links && page.json.links.next;
+      url = count < GATED_MIRROR_CAP ? nextMirrorUrl(mirror, link) : "";
+    }
+  }
+  if (!best) return fail("not found", 404);
+  return {
+    post: best.post,
+    url: best.url,
+    sha256: best.sha256,
+    header: best.header,
+    size: best.size,
+    mime: best.mime,
+  };
+}
+
+export function sealedObjectKey(url, base) {
+  if (!isOwnSealedR2Url(url, base)) return "";
+  const root = String(base || "").trim().replace(/\/+$/, "");
+  let image;
+  let home;
+  try {
+    image = new URL(String(url).trim());
+    home = new URL(root);
+  } catch {
+    return "";
+  }
+  let path;
+  try {
+    path = decodeURIComponent(image.pathname);
+  } catch {
+    return "";
+  }
+  const homePath = home.pathname.replace(/\/+$/, "");
+  const rest = path.slice(homePath.length + 1);
+  return SEALED_NAME.test(rest) ? rest : "";
+}
+
+export async function appBalanceTiny(ctx, account) {
+  const id = bareAccount(account);
+  const mirror = ctx && ctx.mirror;
+  if (!id) return fail("bad account");
+  if (!mirror || !ctx || typeof ctx.fetchMirror !== "function") return fail("mirror", 502);
+  const body = await mirrorJson(ctx, `${mirror}/api/v1/accounts/${encodeURIComponent(id)}`);
+  if (body.error) return body;
+  if (body.missing || !body.json) return fail("not found", 404);
+  const raw = body.json.balance && body.json.balance.balance;
+  const tiny = parseTiny(raw);
+  if (tiny == null) return fail("mirror", 502);
+  return { ok: true, balanceTiny: tiny };
 }
 
 export async function maybeSweepToCold({ balanceTiny, appAccount, coldAccount, executeTransfer }) {

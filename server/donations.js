@@ -208,6 +208,62 @@ export async function resolvePost(ctx, topicId, postTimestamp) {
   return { topicId: topic, ...remote };
 }
 
+// Same local-then-mirror lookup as resolvePost, plus the parsed post.
+// resolvePost stays payer and timestamp only.
+function postObject(body) {
+  if (typeof body === "string") {
+    if (!isPostBody(body)) return null;
+    try {
+      const data = JSON.parse(body);
+      return data && typeof data === "object" ? data : null;
+    } catch {
+      return null;
+    }
+  }
+  if (!isPostBody(body)) return null;
+  return body && typeof body === "object" ? body : null;
+}
+
+function localPostBody(db, topicId, ts) {
+  const canon = normalizeConsensusTs(ts);
+  if (!canon || !db || typeof db.prepare !== "function") return null;
+  const sec = canon.split(".")[0];
+  const rows = db.prepare(
+    "SELECT payer, body, ts FROM messages WHERE topic_id = ? AND ts LIKE ?"
+  ).all(topicId, sec + ".%");
+  for (const row of rows) {
+    if (normalizeConsensusTs(row.ts) !== canon) continue;
+    const body = postObject(row && row.body);
+    const payer = bareAccount(row && row.payer);
+    if (!body || !payer) continue;
+    return { payer, ts: canon, body };
+  }
+  return null;
+}
+
+async function mirrorPostBody(ctx, topicId, ts) {
+  const json = await mirrorGet(ctx, `${ctx.mirror}/api/v1/topics/${topicId}/messages/${ts}`);
+  if (!json) return null;
+  const row = json.consensus_timestamp ? json : (json.messages && json.messages[0]);
+  if (!row) return null;
+  const body = postObject(mirrorMessageBody(row));
+  const payer = bareAccount(row.payer_account_id);
+  const got = normalizeConsensusTs(row.consensus_timestamp);
+  if (!body || !payer || !got) return null;
+  return { payer, ts: got, body };
+}
+
+export async function loadPostBody(ctx, topicId, postTimestamp) {
+  const topic = bareAccount(topicId);
+  const ts = normalizeConsensusTs(postTimestamp);
+  if (!topic || !ts) return { error: "bad donation", status: 400 };
+  const local = localPostBody(ctx && ctx.db, topic, ts);
+  if (local) return { topicId: topic, ...local };
+  const remote = await mirrorPostBody(ctx, topic, ts);
+  if (!remote || remote.ts !== ts) return { error: "post not found", status: 404 };
+  return { topicId: topic, ...remote };
+}
+
 async function resolveCreated(ctx, topicId, created, mirrorBudget) {
   const topic = bareAccount(topicId);
   if (!topic || typeof created !== "string") return null;

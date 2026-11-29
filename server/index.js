@@ -19,7 +19,7 @@ import { DatabaseSync } from "node:sqlite";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { S3Client, PutObjectCommand, PutBucketCorsCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, PutBucketCorsCommand, DeleteObjectCommand, HeadObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { appIcon, APP_ICONS } from "./appicon.js";
 import { profileTopicAction } from "./profiletopic.js";
 import { swapProfileAction } from "./swapprofile.js";
@@ -63,6 +63,7 @@ import {
   donationAccountTotals,
   donationBatch,
   resolveRecipient,
+  loadPostBody,
 } from "./donations.js";
 import {
   ensureFeedViewTables,
@@ -4131,6 +4132,451 @@ function heldHcs1Values() {
   for (const id of readHcs1BodyTopics(heldHcs1Query.bodies)) values.push(`hcs://1/${id}`);
   if (typeof earlyHashinals.inscriptions === "function") values.push(earlyHashinals.inscriptions());
   return values;
+}
+
+function sealedObjectMissing(err) {
+  const status = err && err.$metadata && err.$metadata.httpStatusCode;
+  const name = String((err && (err.name || err.Code)) || "");
+  return status === 404 || name === "NotFound" || name === "NoSuchKey";
+}
+
+async function readCappedBytes(body, max) {
+  if (!body) return null;
+  if (typeof body[Symbol.asyncIterator] === "function") {
+    const chunks = [];
+    let received = 0;
+    try {
+      for await (const chunk of body) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        received += buf.length;
+        if (received > max) {
+          const err = new Error("cap");
+          err.code = 400;
+          throw err;
+        }
+        chunks.push(buf);
+      }
+    } catch (err) {
+      if (typeof body.destroy === "function") body.destroy();
+      throw err;
+    }
+    if (!received) return null;
+    return new Uint8Array(Buffer.concat(chunks, received));
+  }
+  if (typeof body.transformToByteArray === "function") {
+    const bytes = Buffer.from(await body.transformToByteArray());
+    if (bytes.length > max) {
+      const err = new Error("cap");
+      err.code = 400;
+      throw err;
+    }
+    return bytes.length ? new Uint8Array(bytes) : null;
+  }
+  return null;
+}
+
+// Head, then the body, and never past the sealed cap. A miss is null.
+async function readSealedObject(key) {
+  let head;
+  try {
+    head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: key }));
+  } catch (err) {
+    if (sealedObjectMissing(err)) return null;
+    const error = new Error("r2");
+    error.code = 502;
+    throw error;
+  }
+  const len = Number(head && head.ContentLength);
+  if (Number.isFinite(len) && (len < 1 || len > SEALED_MAX)) {
+    const error = new Error("cap");
+    error.code = 400;
+    throw error;
+  }
+  let got;
+  try {
+    got = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }));
+  } catch (err) {
+    if (sealedObjectMissing(err)) return null;
+    const error = new Error("r2");
+    error.code = 502;
+    throw error;
+  }
+  return readCappedBytes(got && got.Body, SEALED_MAX);
+}
+
+// SDK parse errors can quote the text. Discard them. The key stays here.
+async function readMonetizeAppKey() {
+  let PrivateKey;
+  try {
+    ({ PrivateKey } = await import("@hashgraph/sdk"));
+  } catch {
+    return null;
+  }
+  const raw = String(process.env.MONETIZE_APP_KEY || "").trim();
+  if (!raw || !/^[0-9a-fA-F]+$/.test(raw)) return null;
+  try {
+    const key = raw.length === 64 ? PrivateKey.fromStringED25519(raw) : PrivateKey.fromString(raw);
+    if (!key || !key.publicKey || typeof key.publicKey.toString !== "function") return null;
+    return key;
+  } catch {
+    return null;
+  }
+}
+
+async function startMonetizeSweep(monetize, config) {
+  const appKey = await readMonetizeAppKey();
+  if (!appKey) {
+    console.error("monetize sweep failed 0");
+    return () => {};
+  }
+  let running = false;
+  async function sendSurplus(move) {
+    if (!move || move.from !== config.appAccount || move.to !== config.coldAccount) {
+      throw new Error("sweep");
+    }
+    let amount;
+    try {
+      amount = BigInt(move.tinybar);
+    } catch {
+      throw new Error("sweep");
+    }
+    if (amount <= 0n) throw new Error("sweep");
+    const { Client, TransferTransaction, Hbar } = await import("@hashgraph/sdk");
+    const client = Client.forMainnet();
+    try {
+      client.setOperator(config.appAccount, appKey);
+      const hbar = Hbar.fromTinybars(amount.toString());
+      const paid = await new TransferTransaction()
+        .addHbarTransfer(config.appAccount, hbar.negated())
+        .addHbarTransfer(config.coldAccount, hbar)
+        .execute(client);
+      const receipt = await paid.getReceipt(client);
+      const status = receipt && receipt.status && receipt.status.toString();
+      if (status !== "SUCCESS") throw new Error("sweep");
+    } finally {
+      try { client.close(); } catch { /* caller logs the sweep as failed */ }
+    }
+  }
+  async function runSweep() {
+    let amount = "0";
+    try {
+      const bal = await monetize.appBalanceTiny(donationCtx(), config.appAccount);
+      if (!bal || bal.error || bal.balanceTiny == null) {
+        console.error("monetize sweep failed 0");
+        return;
+      }
+      const outcome = await monetize.maybeSweepToCold({
+        balanceTiny: bal.balanceTiny,
+        appAccount: config.appAccount,
+        coldAccount: config.coldAccount,
+        executeTransfer: async (move) => {
+          amount = move && move.tinybar != null ? String(move.tinybar) : "0";
+          await sendSurplus(move);
+        },
+      });
+      if (outcome && outcome.swept) console.log("monetize sweep ok " + String(outcome.tinybar));
+      else if (outcome && outcome.error) console.error("monetize sweep failed " + amount);
+      else console.log("monetize sweep skipped 0");
+    } catch {
+      console.error("monetize sweep failed " + amount);
+    }
+  }
+  function kick() {
+    if (running) return;
+    running = true;
+    runSweep().catch(() => {
+      console.error("monetize sweep failed 0");
+    }).finally(() => {
+      running = false;
+    });
+  }
+  const timer = setInterval(kick, 10 * 60 * 1000);
+  if (typeof timer.unref === "function") timer.unref();
+  return kick;
+}
+
+function mountMonetize(monetize, config, kick) {
+  const {
+    parseGate,
+    findGated,
+    sealedObjectKey,
+    canAccess,
+    splitAmounts,
+    verifyPaidUnlock,
+    encryptGated,
+    decryptGated,
+  } = monetize;
+  const monetizeAllow = makeLimiter(20, 60 * 1000);
+  function monetizeLimited(req, res) {
+    const hit = monetizeAllow((clientIp(req) || "unknown") + " " + req.path);
+    if (!hit.ok) {
+      res.setHeader("Retry-After", String(hit.retryAfter));
+      if (!res.headersSent) res.status(429).json({ ok: false, error: "rate limit" });
+      return true;
+    }
+    return false;
+  }
+  function monetizeAccount(req, res) {
+    const account = accountFromUploadToken(req.headers["x-upload-token"]);
+    if (!account) {
+      if (!res.headersSent) res.status(401).json({ ok: false, error: "Upload authorization required" });
+      return "";
+    }
+    return account;
+  }
+  function sendJson(res, status, error) {
+    if (res.headersSent) return;
+    res.status(status || 400).json({ ok: false, error });
+  }
+  async function loadGatedPost(topic, ts) {
+    const post = await loadPostBody(donationCtx(), topic, ts);
+    if (!post || post.error) {
+      return { error: (post && post.error) || "bad donation", status: (post && post.status) || 400 };
+    }
+    const gate = parseGate(post.body);
+    if (!gate.ok) return { error: "bad gate", status: 400 };
+    return { post, gate };
+  }
+
+  app.post("/api/monetize/seal", async (req, res) => {
+    const reject = (status, error) => {
+      req.resume();
+      sendJson(res, status, error);
+    };
+    if (!r2) return reject(503, "R2 not configured — set R2_* in server/.env");
+    if (monetizeLimited(req, res)) {
+      req.resume();
+      return;
+    }
+    const account = monetizeAccount(req, res);
+    if (!account) {
+      req.resume();
+      return;
+    }
+    const type = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (!R2_MIME_EXT[type]) return reject(415, "Unsupported type — images and videos only");
+    const isVideo = type.startsWith("video/");
+    const max = isVideo ? R2_MAX_VIDEO : R2_MAX_IMAGE;
+    const lengthHeader = req.headers["content-length"];
+    const declared = lengthHeader == null || lengthHeader === "" ? null : Number(lengthHeader);
+    if (declared != null && (!Number.isFinite(declared) || declared < 0)) return reject(400, "Bad upload");
+    if (declared === 0) return reject(400, "Empty file");
+    if (declared != null && declared > max) return reject(413, tooBigMessage(isVideo));
+    if (!(await turnstileOk(req))) return reject(403, "Turnstile check failed");
+    const topic = typeof req.headers["x-topic"] === "string" ? req.headers["x-topic"] : "";
+    const postTs = typeof req.headers["x-post-ts"] === "string" ? req.headers["x-post-ts"] : "";
+    let loaded;
+    try {
+      loaded = await loadGatedPost(topic, postTs);
+    } catch {
+      return reject(502, "mirror");
+    }
+    if (loaded.error) return reject(loaded.status || 400, loaded.error);
+    if (account !== loaded.post.payer) return reject(403, "forbidden");
+    const uploadIp = beginUpload(req, res);
+    if (!uploadIp) {
+      req.resume();
+      return;
+    }
+    let released = false;
+    const releaseSlot = () => {
+      if (released) return;
+      released = true;
+      finishUpload(uploadIp);
+    };
+    req.on("aborted", releaseSlot);
+    req.on("close", () => {
+      if (req.aborted || !req.complete) releaseSlot();
+    });
+    try {
+      const body = await readUploadBody(req, max);
+      if (!body.length) return sendJson(res, 400, "Empty file");
+      if (!magicMatches(type, body)) {
+        req.resume();
+        return sendJson(res, 415, "File contents do not match the declared type");
+      }
+      if (!takeUploadSlot(req, res, account, body.length)) return;
+      let encrypted;
+      try {
+        encrypted = await encryptGated({
+          plaintext: body,
+          postTs: loaded.post.ts,
+          secret: process.env.MONETIZE_KEY_SECRET || "",
+          cap: max,
+        });
+      } catch {
+        return sendJson(res, 400, "bad file");
+      }
+      const plan = sealedUploadPlan({
+        contentType: "application/octet-stream",
+        sealed: true,
+        bytes: encrypted.ciphertext.byteLength,
+        now: Date.now(),
+        nonce: Math.random().toString(36).slice(2, 8),
+      });
+      if (!plan.ok) return sendJson(res, plan.status, plan.error);
+      try {
+        await r2.send(new PutObjectCommand({
+          Bucket: R2_BUCKET,
+          Key: plan.key,
+          Body: Buffer.from(encrypted.ciphertext),
+          ContentType: plan.contentType,
+          CacheControl: plan.cacheControl,
+        }));
+      } catch (err) {
+        console.error("R2 upload failed:", err.message);
+        sendJson(res, 502, "R2 upload failed");
+        return;
+      }
+      addUploadBytes(account, body.length);
+      res.json({
+        ok: true,
+        url: `${R2_PUBLIC_BASE}/${plan.key}`,
+        sha256: encrypted.sha256,
+        header: encrypted.header,
+        size: encrypted.size,
+        mime: type,
+      });
+    } catch (err) {
+      if (res.headersSent) return;
+      if (err && err.code === 413) return sendJson(res, 413, tooBigMessage(isVideo));
+      if (err && err.code === 408) return sendJson(res, 408, "Upload timed out");
+      sendJson(res, 400, "upload aborted");
+    } finally {
+      releaseSlot();
+    }
+  });
+
+  app.get("/api/monetize/quote", async (req, res) => {
+    try {
+      if (monetizeLimited(req, res)) return;
+      const account = monetizeAccount(req, res);
+      if (!account) return;
+      const loaded = await loadGatedPost(req.query.topic, req.query.ts);
+      if (loaded.error) return sendJson(res, loaded.status, loaded.error);
+      if (loaded.gate.type !== "paid") return res.json({ ok: true, type: loaded.gate.type });
+      const split = splitAmounts(loaded.gate.priceTiny, config.cut);
+      if (!split) return sendJson(res, 400, "bad price");
+      res.json({
+        ok: true,
+        postTs: loaded.post.ts,
+        creator: loaded.post.payer,
+        appAccount: config.appAccount,
+        cut: split.cut,
+        priceTiny: split.priceTiny.toString(),
+        creatorTiny: split.creatorTiny.toString(),
+        appTiny: split.appTiny.toString(),
+        memo: loaded.post.ts,
+      });
+    } catch {
+      sendJson(res, 502, "mirror");
+    }
+  });
+
+  app.get("/api/monetize/access", async (req, res) => {
+    try {
+      if (monetizeLimited(req, res)) return;
+      const account = monetizeAccount(req, res);
+      if (!account) return;
+      const loaded = await loadGatedPost(req.query.topic, req.query.ts);
+      if (loaded.error) return sendJson(res, loaded.status, loaded.error);
+      const access = await canAccess({
+        ctx: donationCtx(),
+        account,
+        postPayer: loaded.post.payer,
+        gate: loaded.gate,
+      });
+      if (access.error) return sendJson(res, access.status || 400, access.error);
+      res.json({ ok: true });
+    } catch {
+      sendJson(res, 502, "mirror");
+    }
+  });
+
+  app.post("/api/monetize/unlock", async (req, res) => {
+    try {
+      if (monetizeLimited(req, res)) return;
+      const account = monetizeAccount(req, res);
+      if (!account) return;
+      const body = req.body || {};
+      const loaded = await loadGatedPost(body.topic, body.ts);
+      if (loaded.error) return sendJson(res, loaded.status, loaded.error);
+      const access = await canAccess({
+        ctx: donationCtx(),
+        account,
+        postPayer: loaded.post.payer,
+        gate: loaded.gate,
+      });
+      if (loaded.gate.type === "paid" && !access.ok) {
+        if (body.txId == null || body.txId === "") {
+          return sendJson(res, access.status || 402, access.error || "payment required");
+        }
+        const paid = await verifyPaidUnlock(donationCtx(), {
+          txId: body.txId,
+          buyer: account,
+          postTs: loaded.post.ts,
+          creator: loaded.post.payer,
+          appAccount: config.appAccount,
+          priceTiny: loaded.gate.priceTiny,
+          cut: config.cut,
+        });
+        if (paid.error) return sendJson(res, paid.status || 400, paid.error);
+        kick();
+      } else if (!access.ok) {
+        return sendJson(res, access.status || 400, access.error || "forbidden");
+      }
+      const gated = await findGated(donationCtx(), {
+        topicId: loaded.post.topicId,
+        postTs: loaded.post.ts,
+        payer: loaded.post.payer,
+      });
+      if (gated.error) return sendJson(res, gated.status || 404, gated.error);
+      const objectKey = sealedObjectKey(gated.url, R2_PUBLIC_BASE);
+      if (!objectKey) return sendJson(res, 404, "not found");
+      if (!r2) return sendJson(res, 503, "R2 not configured — set R2_* in server/.env");
+      const ciphertext = await readSealedObject(objectKey);
+      if (!ciphertext || !ciphertext.byteLength) return sendJson(res, 404, "not found");
+      let plain;
+      try {
+        plain = await decryptGated({
+          ciphertext,
+          headerB64: gated.header,
+          postTs: loaded.post.ts,
+          secret: process.env.MONETIZE_KEY_SECRET || "",
+          expectedSha256: gated.sha256,
+        });
+      } catch {
+        return sendJson(res, 400, "bad file");
+      }
+      if (!plain || plain.byteLength !== gated.size) return sendJson(res, 400, "bad file");
+      res.status(200);
+      res.setHeader("Content-Type", gated.mime);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.end(Buffer.from(plain));
+    } catch (err) {
+      if (err && err.code === 400) return sendJson(res, 400, "bad file");
+      sendJson(res, 502, "unavailable");
+    }
+  });
+}
+
+// The module, libsodium, and a Hedera client stay unloaded while the flag is off.
+async function startMonetize() {
+  const monetize = await import("./monetize.js");
+  const config = monetize.monetizeConfig();
+  if (!config.enabled) return;
+  const kick = await startMonetizeSweep(monetize, config);
+  if (!uploadAuthConfigured()) return;
+  mountMonetize(monetize, config, kick);
+}
+
+if (process.env.MONETIZE === "1") {
+  try {
+    await startMonetize();
+  } catch {
+    console.error("monetize not started");
+  }
 }
 
 const server = app.listen(PORT, "0.0.0.0", () => {

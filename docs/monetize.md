@@ -1,6 +1,6 @@
 # Optional creator monetization
 
-Decided design for gated posts on mainnet. The checks live in `server/monetize.js` and stay off unless `MONETIZE=1` and the other env values parse. No route imports that module yet.
+Decided design for gated posts on mainnet. The checks live in `server/monetize.js` and stay off unless `MONETIZE=1` and the other env values parse. `server/index.js` loads that module only when the flag is on.
 
 ## Goal and flags
 
@@ -35,13 +35,13 @@ The monetize check then requires all of the following:
 
 There is no SQLite unlock row. `server/index.js` treats that database as a disposable cache. Proof of a paid unlock is the mirror transfer, and every view looks it up again. The same buyer may present the same successful transaction again for the same post. That is a re-check, not a second payment. A transaction whose memo is a different post does not unlock this post.
 
-The module does not return a file key. After a check passes, a later route calls `decryptGated` and sends the plaintext bytes. Holders-only and allowlist posts skip the payment check. They are checked again on each view. The post's payer can always see their own post. A paid gate does not pass on its own.
+The module does not return a file key. After a check passes, `POST /api/monetize/unlock` calls `decryptGated` and sends the plaintext bytes. Holders-only and allowlist posts skip the payment check. They are checked again on each view. The post's payer can always see their own post. A paid gate does not pass on its own. A missing or public gate is rejected before any decrypt.
 
 ## Wallets
 
 He creates two accounts. This repo never creates keys, accounts, or topics.
 
-The app wallet only receives the cut. `MONETIZE_APP_KEY` lives in Railway env. It is never logged and never committed. When Mirror Node shows that account above 10 HBAR, the surplus goes to the cold wallet in one transfer and 10 HBAR stays behind. That transfer costs about $0.0001. `maybeSweepToCold` only computes that surplus and calls an injected sender. It is not started, and this step does not open a Hedera client. The cold wallet's key never touches the server. A stolen app key can take at most about 10 HBAR of the app's cut. Creators are already paid in the buyer's transaction.
+The app wallet only receives the cut. `MONETIZE_APP_KEY` lives in Railway env. It is never logged and never committed. When Mirror Node shows that account above 10 HBAR, the surplus goes to the cold wallet in one transfer and 10 HBAR stays behind. That transfer costs about $0.0001. With the flag on and the env parsed, the server reads that Mirror balance every 10 minutes and again after a paid unlock. `maybeSweepToCold` sends only the surplus, and only to the cold account. The log is `monetize sweep ok`, `monetize sweep skipped`, or `monetize sweep failed`, plus the tinybar amount. The key is never logged. The cold wallet's key never touches the server. A stolen app key can take at most about 10 HBAR of the app's cut. Creators are already paid in the buyer's transaction.
 
 ## Gated posts
 
@@ -51,9 +51,9 @@ The creator chooses the rule per post. Public is the default and adds no field, 
 - Paid: `{type:"paid", priceHbar:0.5}`.
 - Allowlist: `{type:"allow", accounts:["0.0.A", ...]}`, kept in the post. The whole message stays inside `HCS_MESSAGE_MAX_BYTES` (18 KB) in `hcschunks.js`.
 
-After the post has a consensus timestamp, the creator uploads the plaintext file, the same kinds and size caps as a normal upload. The server encrypts it with `encryptGated` and libsodium secretstream (`e2eemedia.js`). The key is `HMAC-SHA256(MONETIZE_KEY_SECRET, the normalized timestamp)`. A later route stores only the ciphertext on R2, as a sealed object with no extension (`server/sealedupload.js`). The plaintext passes through the server once, the same way `readUploadBody` in `server/index.js` (about line 2288) already buffers an upload. R2 is a public bucket. Plaintext gated media is not what gets stored.
+After the post has a consensus timestamp, the creator uploads the plaintext file, the same kinds and size caps as a normal upload. The server encrypts it with `encryptGated` and libsodium secretstream (`e2eemedia.js`). The key is `HMAC-SHA256(MONETIZE_KEY_SECRET, the normalized timestamp)`. `POST /api/monetize/seal` stores only the ciphertext on R2, as a sealed object with no extension (`server/sealedupload.js`). The plaintext passes through the server once, the same way `readUploadBody` in `server/index.js` (about line 2288) already buffers an upload. R2 is a public bucket. Plaintext gated media is not what gets stored.
 
-`image` and `coverimage` stay the blurred thumbnail. The gate rule is on the post. A second small topic message carries `gated` (`{url, sha256, header, size, mime}`). Those fields are not a key. Older builds, `processallmessages.js`, and the server feed only ever see the blur. `marker_index` stores topic, cord, number, and created.
+`image` and `coverimage` stay the blurred thumbnail. The gate rule is on the post. A second small topic message carries `gated` (`{post, url, sha256, header, size, mime}`). `post` is the normalized consensus timestamp. Those fields are not a key. Unlock reads them from that topic message, not from the client. Older builds, `processallmessages.js`, and the server feed only ever see the blur. `marker_index` stores topic, cord, number, and created.
 
 No key leaves the server, including to the creator. `encryptGated` and `decryptGated` keep the key inside the module. The creator sees their own post for free because `canAccess` lets the post payer through, and a later route decrypts and sends the plaintext. Buyers, holders, and the allowlist get the plaintext the same way after their check. The server can decrypt all gated content. A lost `MONETIZE_KEY_SECRET` means that content cannot be opened. A buyer who received the plaintext can save or share that file.
 
@@ -87,8 +87,20 @@ He creates the app wallet and the cold wallet. Railway then gets every name belo
 | `MONETIZE_COLD_ACCOUNT` | `0.0.COLD` |
 | `MONETIZE_CUT` | `10` |
 | `MONETIZE_KEY_SECRET` | `<server secret, Railway only>` |
+| `UPLOAD_TOKEN_SECRET` | `<same secret as /api/upload/auth, at least 32 bytes>` |
 
-`MONETIZE_CUT` unset means 10. A cut that does not parse leaves the feature off. `VITE_MONETIZE=1` is the client build flag. It is not a secret and it does not carry a key.
+`MONETIZE_CUT` unset means 10. A cut that does not parse leaves the feature off. `VITE_MONETIZE=1` is the client build flag. It is not a secret and it does not carry a key. The gated routes also need `UPLOAD_TOKEN_SECRET` (at least 32 bytes), the same secret as `/api/upload/auth`. Without it the routes stay unmounted.
+
+## Routes
+
+Mounted only when the flag is on, the monetize env parses, and `UPLOAD_TOKEN_SECRET` is set. Each route requires `x-upload-token` from `POST /api/upload/auth` (`accountFromUploadToken`). That signed token is required even when `REQUIRE_UPLOAD_AUTH` is off. These routes do not read `x-account`.
+
+- `POST /api/monetize/seal` — the post payer uploads plaintext. The response is `{ok, url, sha256, header, size, mime}`.
+- `GET /api/monetize/quote` — a paid gate returns the split. Holders and allowlist return the gate type and no price.
+- `GET /api/monetize/access` — holder, allowlist, or the post payer. A paid gate returns 402 until unlock.
+- `POST /api/monetize/unlock` — the check, then the plaintext bytes. Gated url, hash, header, size, and mime come from the topic message, not the client.
+
+No route returns a key, and no route starts a sweep of its own except the paid unlock, which kicks the sweep without waiting for it.
 
 ## Build order
 
@@ -96,8 +108,8 @@ One prompt at a time on this repo. Existing tests must still pass. Each step sta
 
 1. This doc.
 2. This module (`server/monetize.js`): split amounts, the mirror payment check, holders check, allowlist check, server-side encrypt and decrypt, and the sweep helper. No routes, no SQLite unlock row, and no live transfer. Tests are `scripts/monetize.test.mjs` with a fake mirror.
-3. Grok Build, server: routes for the gated seal-upload, quote, verify-and-unlock / decrypt-and-send, and the holders and allowlist check, plus the live sweep. Those routes use the wallet-signed upload token even when `REQUIRE_UPLOAD_AUTH` is off: `accountFromUploadToken`, `GET /api/upload/challenge`, and `POST /api/upload/auth` in `server/index.js` (about lines 2506–2515) and `server/uploadtoken.js`. Who paid for the post comes from `resolvePost` in `server/donations.js`.
-4. Grok Build, client: upload the plaintext after the post's consensus timestamp exists. Put `gate` on the post JSON in `rest.js` (marker submit about 1769–1805, polygon submit about 1933–2015). A second small message carries the gated url, hash, and header. Pass them through `processallmessages.js`.
+3. Done. Seal, quote, access, and unlock are behind the flag, with the wallet-signed upload token even when `REQUIRE_UPLOAD_AUTH` is off. Gated fields come from the topic message, not the client. The live sweep runs when the flag and env parse.
+4. Grok Build, client: upload the plaintext after the post's consensus timestamp exists. Put `gate` on the post JSON in `rest.js` (marker submit about 1769–1805, polygon submit about 1933–2015). A second small message carries `gated.post`, the url, the hash, and the header. Pass them through `processallmessages.js`.
 5. Grok Build, client: the buyer's split `TransferTransaction`, beside `sendHbarDonation` in `hedera.js`.
 6. Claude, UI: a per-post visibility picker, and a lock and blur in the popup, with Unlock. Visual only, no pixel sizes, behind the flag. Keep every existing element.
 7. Later: the paid bigger-video upload.

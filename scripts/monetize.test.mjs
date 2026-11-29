@@ -4,16 +4,21 @@ import crypto from "node:crypto";
 import { PrivateKey } from "@hashgraph/sdk";
 import { normalizeConsensusTs } from "../donationmath.js";
 import { encryptStream } from "../e2eemedia.js";
+import { loadPostBody } from "../server/donations.js";
 import {
+  appBalanceTiny,
   assessPaidUnlock,
   canAccess,
   checkAllowlist,
   checkHolders,
   decryptGated,
   encryptGated,
+  findGated,
   isOwnSealedR2Url,
   maybeSweepToCold,
   monetizeConfig,
+  parseGate,
+  sealedObjectKey,
   splitAmounts,
   verifyPaidUnlock,
 } from "../server/monetize.js";
@@ -290,4 +295,276 @@ test("the feature stays off until every env value parses", async () => {
   assert.equal(monetizeConfig(env({ MONETIZE_APP_KEY: "<app wallet key>" })).enabled, false);
   assert.equal(monetizeConfig(env({ MONETIZE_KEY_SECRET: "short" })).enabled, false);
   assert.equal(monetizeConfig({}).enabled, false);
+});
+
+const TOPIC = "0.0.555";
+const MEDIA = "https://cdn.example/media";
+const GOOD_URL = `${MEDIA}/markers/1791662016201-10cu37`;
+const LATER_URL = `${MEDIA}/markers/1791662016299-later1`;
+const SHA = "ab".repeat(32);
+const SHA2 = "cd".repeat(32);
+
+function markerGate(gate) {
+  return { marker: { data: { gate } } };
+}
+
+function polygonGate(gate) {
+  return { polygon: { data: { gate } } };
+}
+
+test("parseGate accepts token, allow, and paid on marker or polygon", () => {
+  assert.deepEqual(parseGate(markerGate({ type: "token", id: "0.0.9" })), {
+    ok: true, type: "token", id: "0.0.9", min: 1,
+  });
+  assert.deepEqual(parseGate(polygonGate({ type: "token", id: "0.0.8", min: 2 })), {
+    ok: true, type: "token", id: "0.0.8", min: 2,
+  });
+  assert.deepEqual(parseGate(markerGate({ type: "allow", accounts: ["0.0.5", "nope"] })), {
+    ok: true, type: "allow", accounts: ["0.0.5"],
+  });
+  assert.deepEqual(parseGate(polygonGate({ type: "allow", accounts: ["0.0.6"] })), {
+    ok: true, type: "allow", accounts: ["0.0.6"],
+  });
+  const half = parseGate(markerGate({ type: "paid", priceHbar: "0.5" }));
+  assert.equal(half.ok, true);
+  assert.equal(half.priceTiny, 50_000_000n);
+  const one = parseGate(polygonGate({ type: "paid", priceHbar: "0.00000001" }));
+  assert.equal(one.ok, true);
+  assert.equal(one.type, "paid");
+  assert.equal(one.priceTiny, 1n);
+  assert.equal(parseGate(markerGate({ type: "paid", priceHbar: 0.5 })).priceTiny, 50_000_000n);
+  for (const body of [
+    null,
+    {},
+    markerGate(undefined),
+    { marker: { data: {} } },
+    markerGate({ type: "public" }),
+    polygonGate({ type: "public", priceHbar: "0.5" }),
+    markerGate({ type: "club" }),
+    polygonGate({ type: "nope" }),
+    markerGate({ type: "paid", priceHbar: "0" }),
+    markerGate({ type: "paid", priceHbar: "0.00000000" }),
+    polygonGate({ type: "paid", priceHbar: "0.000000001" }),
+    markerGate({ type: "paid", priceHbar: "nope" }),
+    markerGate({ type: "token", id: "nope" }),
+    markerGate({ type: "allow", accounts: [] }),
+    markerGate({ type: "allow", accounts: ["nope"] }),
+  ]) {
+    assert.equal(parseGate(body).ok, false);
+  }
+});
+
+function localRow({ ts, payer = CREATOR, body }) {
+  return { topic_id: TOPIC, payer, ts, body: typeof body === "string" ? body : JSON.stringify(body) };
+}
+
+function gatedBody({
+  post = POST_TS,
+  url = GOOD_URL,
+  sha256 = SHA,
+  header = "hdr",
+  size = 12,
+  mime = "image/png",
+} = {}) {
+  return { gated: { post, url, sha256, header, size, mime } };
+}
+
+function topicDb(rows) {
+  return {
+    prepare(sql) {
+      return {
+        all(topic, bound) {
+          return rows.filter((row) => {
+            if (row.topic_id !== topic) return false;
+            if (String(sql).includes("ts >")) return String(row.ts) > String(bound);
+            return true;
+          });
+        },
+      };
+    },
+  };
+}
+
+function mirrorMessage(ts, body, payer = CREATOR) {
+  return {
+    consensus_timestamp: ts,
+    payer_account_id: payer,
+    message: Buffer.from(JSON.stringify(body), "utf8").toString("base64"),
+  };
+}
+
+test("findGated uses the topic message and the latest re-upload", async () => {
+  const later = "1700000003.000000000";
+  const mid = "1700000002.000000000";
+  const rows = [
+    localRow({ ts: mid, body: gatedBody() }),
+    localRow({ ts: later, body: gatedBody({ url: LATER_URL, sha256: SHA2 }) }),
+    localRow({ ts: "1700000004.000000000", body: gatedBody({ post: OTHER_TS, url: `${MEDIA}/markers/1-other1` }) }),
+    localRow({ ts: "1700000005.000000000", payer: "0.0.999", body: gatedBody({ url: `${MEDIA}/markers/1-payer1` }) }),
+    localRow({
+      ts: "1700000006.000000000",
+      body: { marker: { data: { t: "post" } }, gated: { post: POST_TS, url: `${MEDIA}/markers/1-post01`, sha256: SHA, header: "hdr", size: 4, mime: "image/png" } },
+    }),
+    localRow({ ts: "1700000007.000000000", body: gatedBody({ sha256: "zz", url: `${MEDIA}/markers/1-badsha` }) }),
+    localRow({ ts: "1700000008.000000000", body: gatedBody({ mime: "text/plain", url: `${MEDIA}/markers/1-badmime` }) }),
+  ];
+  const found = await findGated({
+    db: topicDb(rows),
+    mirror: "https://mirror.test",
+    fetchMirror: async () => ({ ok: true, status: 200, json: { messages: [] } }),
+  }, {
+    topicId: TOPIC,
+    postTs: "1700000001.9",
+    payer: CREATOR,
+    url: "https://evil.example/client-supplied",
+    sha256: SHA,
+    header: "nope",
+    size: 1,
+    mime: "image/gif",
+  });
+  assert.equal(found.url, LATER_URL);
+  assert.equal(found.sha256, SHA2);
+  assert.equal(found.post, POST_TS);
+  assert.equal(Object.hasOwn(found, "fileKey"), false);
+  const onlyBad = await findGated({
+    db: topicDb([
+      localRow({ ts: mid, body: gatedBody({ sha256: "nope" }) }),
+      localRow({ ts: later, body: gatedBody({ mime: "text/html" }) }),
+      localRow({ ts: "1700000004.000000000", body: { marker: { data: {} }, gated: { post: POST_TS, url: GOOD_URL, sha256: SHA, header: "hdr", size: 4, mime: "image/png" } } }),
+    ]),
+    mirror: "https://mirror.test",
+    fetchMirror: async () => ({ ok: true, status: 200, json: { messages: [] } }),
+  }, { topicId: TOPIC, postTs: POST_TS, payer: CREATOR, url: GOOD_URL });
+  assert.equal(onlyBad.status, 404);
+  assert.equal(onlyBad.url, undefined);
+});
+
+test("findGated follows a same-origin mirror page and keeps the latest", async () => {
+  const seen = [];
+  const older = "1700000002.000000000";
+  const newer = "1700000009.000000000";
+  const next = "/api/v1/topics/0.0.555/messages?timestamp=gt:1700000001.000000009&order=asc&limit=25&page=2";
+  const found = await findGated({
+    db: topicDb([localRow({ ts: older, body: gatedBody({ url: GOOD_URL }) })]),
+    mirror: "https://mirror.test",
+    fetchMirror: async (url) => {
+      seen.push(url);
+      if (seen.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: {
+            messages: [mirrorMessage(older, gatedBody({ url: `${MEDIA}/markers/1-page01`, post: OTHER_TS }))],
+            links: { next },
+          },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          messages: [mirrorMessage(newer, gatedBody({ url: LATER_URL, sha256: SHA2 }))],
+          links: { next: "https://evil.example/api/v1/topics/0.0.555/messages?x=1" },
+        },
+      };
+    },
+  }, { topicId: TOPIC, postTs: POST_TS, payer: CREATOR, url: "https://evil.example/from-client" });
+  assert.equal(found.url, LATER_URL);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].startsWith("https://mirror.test/api/v1/topics/0.0.555/messages?timestamp=gt:"), true);
+  assert.equal(seen[1], `https://mirror.test${next}`);
+});
+
+test("sealedObjectKey is only an extensionless markers name on our base", () => {
+  assert.equal(sealedObjectKey(GOOD_URL, MEDIA), "markers/1791662016201-10cu37");
+  assert.equal(sealedObjectKey("https://evil.example/markers/1791662016201-10cu37", MEDIA), "");
+  assert.equal(sealedObjectKey(`${GOOD_URL}.gif`, MEDIA), "");
+  assert.equal(sealedObjectKey("", MEDIA), "");
+});
+
+test("app balance reads balance.balance", async () => {
+  const ok = await appBalanceTiny({
+    mirror: "https://mirror.test",
+    fetchMirror: async (url) => {
+      assert.equal(url, "https://mirror.test/api/v1/accounts/0.0.300");
+      return { ok: true, status: 200, json: { balance: { balance: 1_500_000_000 } } };
+    },
+  }, APP);
+  assert.equal(ok.balanceTiny, 1_500_000_000n);
+  const missing = await appBalanceTiny({
+    mirror: "https://mirror.test",
+    fetchMirror: async () => ({ ok: false, status: 404, json: null }),
+  }, APP);
+  assert.equal(missing.status, 404);
+});
+
+test("loadPostBody returns the parsed post from sqlite or the mirror", async () => {
+  const paid = markerGate({ type: "paid", priceHbar: "0.5" });
+  const db = {
+    prepare(sql) {
+      return {
+        all(topic, pattern) {
+          if (!String(sql).includes("ts LIKE")) return [];
+          const prefix = String(pattern).replace(/%/g, "");
+          return [{
+            topic_id: TOPIC,
+            payer: CREATOR,
+            ts: POST_TS,
+            body: JSON.stringify(paid),
+          }].filter((row) => row.topic_id === topic && String(row.ts).startsWith(prefix));
+        },
+      };
+    },
+  };
+  const local = await loadPostBody({
+    db,
+    mirror: "https://mirror.test",
+    fetchMirror: async () => { throw new Error("mirror"); },
+  }, TOPIC, "1700000001.9");
+  assert.equal(local.payer, CREATOR);
+  assert.equal(local.ts, POST_TS);
+  assert.equal(local.body.marker.data.gate.priceHbar, "0.5");
+  const polygon = polygonGate({ type: "allow", accounts: ["0.0.5"] });
+  const remote = await loadPostBody({
+    db: { prepare() { return { all() { return []; } }; } },
+    mirror: "https://mirror.test",
+    fetchMirror: async (url) => {
+      assert.equal(url, `https://mirror.test/api/v1/topics/${TOPIC}/messages/${POST_TS}`);
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          consensus_timestamp: POST_TS,
+          payer_account_id: CREATOR,
+          message: Buffer.from(JSON.stringify(polygon), "utf8").toString("base64"),
+        },
+      };
+    },
+  }, TOPIC, POST_TS);
+  assert.equal(remote.body.polygon.data.gate.accounts[0], "0.0.5");
+  const missed = await loadPostBody({
+    db: {
+      prepare() {
+        return {
+          all() {
+            return [{ topic_id: TOPIC, payer: CREATOR, ts: POST_TS, body: JSON.stringify({ like: 1 }) }];
+          },
+        };
+      },
+    },
+    mirror: "https://mirror.test",
+    fetchMirror: async () => ({
+      ok: true,
+      status: 200,
+      json: {
+        consensus_timestamp: POST_TS,
+        payer_account_id: CREATOR,
+        message: Buffer.from(JSON.stringify({ comment: "hi" }), "utf8").toString("base64"),
+      },
+    }),
+  }, TOPIC, POST_TS);
+  assert.equal(missed.error, "post not found");
+  assert.equal(missed.status, 404);
+  const bad = await loadPostBody({ db: { prepare() { return { all() { return []; } }; } } }, "nope", POST_TS);
+  assert.equal(bad.status, 400);
 });
