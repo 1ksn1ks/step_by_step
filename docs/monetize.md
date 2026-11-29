@@ -1,6 +1,6 @@
 # Optional creator monetization
 
-Decided design for gated posts on mainnet. Docs only. Nothing here is built.
+Decided design for gated posts on mainnet. The checks live in `server/monetize.js` and stay off unless `MONETIZE=1` and the other env values parse. No route imports that module yet.
 
 ## Goal and flags
 
@@ -20,7 +20,7 @@ A paid unlock is one `TransferTransaction`, built like `sendHbarDonation` in `he
 - the creator is credited `price * (1 - cut)`
 - the app wallet is credited `price * cut`
 
-The default cut is 10%, from `MONETIZE_CUT`. The memo is the post id. `sendHbarDonation` already caps a memo at 100 bytes. Amounts are tinybars. The app credit is the cut rounded to the nearest tinybar. The creator credit is the price minus that, so the two credits sum to the price. The network fee sits on top of the buyer's debit. Hedera applies all three transfers or none.
+The default cut is 10% when `MONETIZE_CUT` is unset. A value that is not an integer from 0 to 100 leaves the feature off. The memo is the post's consensus timestamp (`normalizeConsensusTs` in `donationmath.js`). `sendHbarDonation` already caps a memo at 100 bytes. Amounts are tinybars of at least 1, up to the donation max. The 0.1 HBAR donation floor does not apply. The app credit is the cut rounded to the nearest tinybar, halfway up. The creator credit is the price minus that, so the two credits sum to the price. The network fee sits on top of the buyer's debit. Hedera applies all three transfers or none.
 
 ## Server check
 
@@ -28,20 +28,20 @@ Reuse the donations pattern. `recordDonation` in `server/donations.js` (about li
 
 The monetize check then requires all of the following:
 
-- the payer is the connected account
-- the memo is this post id
-- the creator credit and the app credit match the price and the cut, net of fees
-- this `tx_id` has not been used before (unique, the same way `donations.tx_id` is a primary key)
+- the payer on the transaction id is the connected buyer
+- the memo is this post's consensus timestamp
+- the creator credit, the app credit, and what the buyer moved, each net of the network fee and staking rewards, match the split
+- the buyer, the creator, and the app wallet are three different accounts
 
-Only then does the server release the file key. One successful payment unlocks that post for that account permanently. The server records the account and the post id so a later visit returns the key without a second payment. That row records the unlock.
+There is no SQLite unlock row. `server/index.js` treats that database as a disposable cache. Proof of a paid unlock is the mirror transfer, and every view looks it up again. The same buyer may present the same successful transaction again for the same post. That is a re-check, not a second payment. A transaction whose memo is a different post does not unlock this post.
 
-Holders-only and allowlist posts skip this payment check. They are checked again on each view.
+The module does not return a file key. After a check passes, a later route calls `decryptGated` and sends the plaintext bytes. Holders-only and allowlist posts skip the payment check. They are checked again on each view. The post's payer can always see their own post. A paid gate does not pass on its own.
 
 ## Wallets
 
 He creates two accounts. This repo never creates keys, accounts, or topics.
 
-The app wallet only receives the cut. `MONETIZE_APP_KEY` lives in Railway env. It is never logged and never committed. When Mirror Node shows that account above 10 HBAR, the server sends the surplus to the cold wallet in one transfer and leaves 10 HBAR behind. That transfer costs about $0.0001. The cold wallet's key never touches the server. A stolen app key can take at most about 10 HBAR of the app's cut. Creators are already paid in the buyer's transaction.
+The app wallet only receives the cut. `MONETIZE_APP_KEY` lives in Railway env. It is never logged and never committed. When Mirror Node shows that account above 10 HBAR, the surplus goes to the cold wallet in one transfer and 10 HBAR stays behind. That transfer costs about $0.0001. `maybeSweepToCold` only computes that surplus and calls an injected sender. It is not started, and this step does not open a Hedera client. The cold wallet's key never touches the server. A stolen app key can take at most about 10 HBAR of the app's cut. Creators are already paid in the buyer's transaction.
 
 ## Gated posts
 
@@ -51,13 +51,11 @@ The creator chooses the rule per post. Public is the default and adds no field, 
 - Paid: `{type:"paid", priceHbar:0.5}`.
 - Allowlist: `{type:"allow", accounts:["0.0.A", ...]}`, kept in the post. The whole message stays inside `HCS_MESSAGE_MAX_BYTES` (18 KB) in `hcschunks.js`.
 
-The creator encrypts the media in the browser before upload, reusing `e2eemedia.js` (libsodium secretstream, 64 KB frames, final tag on the last frame). The upload is the existing sealed path: `Content-Type: application/octet-stream` and `X-Sealed: 1`, planned in `server/sealedupload.js` and accepted on `/api/upload` in `server/index.js` (about line 2612). R2 is a public bucket. Plaintext gated media never goes there.
+The phone encrypts after that post has a consensus timestamp, reusing `e2eemedia.js` (libsodium secretstream, 64 KB frames, final tag on the last frame). The ciphertext uses the existing sealed path: `Content-Type: application/octet-stream` and `X-Sealed: 1`, planned in `server/sealedupload.js` and accepted on `/api/upload` in `server/index.js` (about line 2612). R2 is a public bucket. Plaintext gated media never goes there.
 
-`image` and `coverimage` stay the blurred thumbnail only. The post gains `gate` (the rule) and `gated` with `{url, sha256, header, size, mime}`. The topic message carries the header and the hash. Older builds, `processallmessages.js`, and the server feed only ever see the blur. `marker_index` stores topic, cord, number, and created. The client checks `sha256` before decrypting.
+`image` and `coverimage` stay the blurred thumbnail. The gate rule is on the post. A second small topic message carries `gated` (`{url, sha256, header, size, mime}`). Older builds, `processallmessages.js`, and the server feed only ever see the blur. `marker_index` stores topic, cord, number, and created.
 
-The creator chooses the post id before upload and stores it on the post. It is the HMAC input and the transfer memo. The consensus timestamp does not exist yet at encrypt time.
-
-Key custody: the server derives the file key as `HMAC(MONETIZE_KEY_SECRET, postId)` and stores nothing per post. The signed-in creator asks for that key over the upload auth, then encrypts. After a passed check the server returns the same key to the buyer. The server can decrypt gated content: it holds the secret, the ciphertext is on the public bucket, and the header is in the public topic message. A lost `MONETIZE_KEY_SECRET` means that content cannot be opened. A buyer who has a key can share it.
+The file key is `HMAC-SHA256(MONETIZE_KEY_SECRET, the normalized consensus timestamp)`. Nothing is stored per post. `decryptGated` checks the ciphertext sha256 and then decrypts. It returns plaintext bytes and does not return the key. The server can decrypt gated content: it holds the secret, the ciphertext is on the public bucket, and the header is in the topic message. A lost `MONETIZE_KEY_SECRET` means that content cannot be opened. A buyer who received the plaintext can save or share that file.
 
 ## Bigger-video uploads later
 
@@ -67,7 +65,7 @@ Today `readUploadBody` in `server/index.js` (about line 2288) buffers each uploa
 
 ## Globe
 
-A gated marker shows the blurred preview, a lock, and the unlock condition (holders, price, or allowlist). Unlock: the user signs, the server checks, the client fetches the ciphertext, verifies the hash, and decrypts.
+A gated marker shows the blurred preview, a lock, and the unlock condition (holders, price, or allowlist). Unlock: the user signs, the server checks the mirror, decrypts, and sends the plaintext.
 
 Plug-in points only. No layout in this doc.
 
@@ -90,16 +88,16 @@ He creates the app wallet and the cold wallet. Railway then gets every name belo
 | `MONETIZE_CUT` | `10` |
 | `MONETIZE_KEY_SECRET` | `<server secret, Railway only>` |
 
-`VITE_MONETIZE=1` is the client build flag. It is not a secret and it does not carry a key.
+`MONETIZE_CUT` unset means 10. A cut that does not parse leaves the feature off. `VITE_MONETIZE=1` is the client build flag. It is not a secret and it does not carry a key.
 
 ## Build order
 
 One prompt at a time on this repo. Existing tests must still pass. Each step stays behind the flag.
 
 1. This doc.
-2. Grok Build, server: a `monetize.js` module behind the flag. Split-payment check, `tx_id` uniqueness, holders check, allowlist check, key derivation, and the 10 HBAR sweep to the cold wallet. Tests use a fake mirror, modeled on `scripts/donations.test.mjs`.
-3. Grok Build, server: routes for quote, verify-and-unlock, and the holders and allowlist check. The creator's pre-upload key uses the same auth. That auth is the existing upload challenge and HMAC session: `GET /api/upload/challenge` and `POST /api/upload/auth` in `server/index.js` (about lines 2506–2515), token in `server/uploadtoken.js`.
-4. Grok Build, client: encrypt and hash in the browser. Put `gate` and `gated` on the post JSON in `rest.js` (marker submit about 1769–1805, polygon submit about 1933–2015). Pass them through `processallmessages.js`. The unlock call verifies the hash.
+2. This module (`server/monetize.js`): split amounts, the mirror payment check, holders check, allowlist check, server-side decrypt, and the sweep helper. No routes, no SQLite unlock row, and no live transfer. Tests are `scripts/monetize.test.mjs` with a fake mirror.
+3. Grok Build, server: routes for quote, verify-and-unlock, and the holders and allowlist check, plus the live sweep. Auth is the existing upload challenge and HMAC session: `GET /api/upload/challenge` and `POST /api/upload/auth` in `server/index.js` (about lines 2506–2515), token in `server/uploadtoken.js`.
+4. Grok Build, client: encrypt in the browser after the post's consensus timestamp exists. Put `gate` on the post JSON in `rest.js` (marker submit about 1769–1805, polygon submit about 1933–2015). A second small message carries the gated url, hash, and header. Pass them through `processallmessages.js`.
 5. Grok Build, client: the buyer's split `TransferTransaction`, beside `sendHbarDonation` in `hedera.js`.
 6. Claude, UI: a per-post visibility picker, and a lock and blur in the popup, with Unlock. Visual only, no pixel sizes, behind the flag. Keep every existing element.
 7. Later: the paid bigger-video upload.
