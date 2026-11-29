@@ -344,10 +344,10 @@ export async function checkHolders(ctx, input) {
     }
     if (balance >= min) return { ok: true };
   }
-  let url = `${mirror}/api/v1/accounts/${encodeURIComponent(account)}/nfts?token.id=${encodeURIComponent(tokenId)}&limit=1`;
+  let url = `${mirror}/api/v1/accounts/${encodeURIComponent(account)}/nfts?token.id=${encodeURIComponent(tokenId)}&limit=100`;
   const seen = new Set();
   let count = 0;
-  const pageCap = Math.min(100, min);
+  const pageCap = Math.min(20, Math.ceil(min / 100));
   for (let page = 0; url && page < pageCap && !seen.has(url); page += 1) {
     seen.add(url);
     const body = await mirrorJson(ctx, url);

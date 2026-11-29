@@ -126,12 +126,14 @@ test("holders pass or fail from token and nft mirror pages", async () => {
   const account = "0.0.100";
   const token = "0.0.9";
   const fungibleUrl = `${mirror}/api/v1/accounts/${account}/tokens?token.id=${token}&limit=1`;
-  const nftUrl = `${mirror}/api/v1/accounts/${account}/nfts?token.id=${token}&limit=1`;
+  const nftUrl = `${mirror}/api/v1/accounts/${account}/nfts?token.id=${token}&limit=100`;
   const nftNext = `${nftUrl}&page=2`;
   const pages = new Map();
+  const seen = [];
   const ctx = {
     mirror,
     fetchMirror: async (url) => {
+      seen.push(url);
       if (!pages.has(url)) return { ok: false, status: 404, json: null };
       return { ok: true, status: 200, json: pages.get(url) };
     },
@@ -144,12 +146,23 @@ test("holders pass or fail from token and nft mirror pages", async () => {
   assert.equal((await checkHolders(ctx, { account, tokenId: token, min: 1 })).error, "not a holder");
 
   pages.set(nftUrl, {
-    nfts: [{ serial_number: 1 }],
-    links: { next: "/api/v1/accounts/0.0.100/nfts?token.id=0.0.9&limit=1&page=2" },
+    nfts: [{ serial_number: 1 }, { serial_number: 2 }],
+    links: { next: null },
   });
-  pages.set(nftNext, { nfts: [{ serial_number: 2 }], links: { next: null } });
   assert.equal((await checkHolders(ctx, { account, tokenId: token, min: 2 })).ok, true);
   assert.equal((await checkHolders(ctx, { account, tokenId: token, min: 3 })).error, "not a holder");
+
+  const evil = "https://evil.example/api/v1/accounts/0.0.100/nfts?token.id=0.0.9&limit=100&page=3";
+  pages.set(nftUrl, {
+    nfts: Array.from({ length: 100 }, (_, i) => ({ serial_number: i + 1 })),
+    links: { next: "/api/v1/accounts/0.0.100/nfts?token.id=0.0.9&limit=100&page=2" },
+  });
+  pages.set(nftNext, { nfts: [{ serial_number: 101 }], links: { next: evil } });
+  const before = seen.length;
+  assert.equal((await checkHolders(ctx, { account, tokenId: token, min: 101 })).ok, true);
+  const fetched = seen.slice(before);
+  assert.equal(fetched.includes(nftNext), true);
+  assert.equal(fetched.includes(evil), false);
 });
 
 test("the allowlist is exact and the post payer always passes", async () => {
