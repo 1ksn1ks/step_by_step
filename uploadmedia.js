@@ -983,6 +983,97 @@ export async function sealGatedFile({ file, topicId, postTs, anchor } = {}) {
   });
 }
 
+async function throwMonetize(res) {
+  let serverError = "";
+  const type = String(res.headers.get("content-type") || "").toLowerCase();
+  if (type.includes("json") || type.startsWith("text/")) {
+    let json = null;
+    try {
+      json = await res.json();
+    } catch {
+      json = null;
+    }
+    if (json && typeof json.error === "string") serverError = safeServerError(json.error);
+  }
+  const err = new Error(res.status === 401 || !serverError ? UPLOAD_FAILED : serverError);
+  err.status = res.status;
+  throw err;
+}
+
+function monetizeAuth(send) {
+  if (!monetizeOn()) throw new Error("monetize off");
+  return withUploadAuth({
+    account: connectedAccount,
+    storage: grantStorage,
+    sign: signUploadChallenge,
+    send,
+  });
+}
+
+export function fetchMonetizeQuote({ topicId, postTs } = {}) {
+  if (!monetizeOn()) throw new Error("monetize off");
+  const topic = bareAccount(topicId);
+  const ts = normalizeConsensusTs(postTs);
+  if (!topic || !ts) throw new Error(UPLOAD_FAILED);
+  const path = `/api/monetize/quote?topic=${encodeURIComponent(topic)}&ts=${encodeURIComponent(ts)}`;
+  return monetizeAuth(async (uploadToken) => {
+    const res = await fetch(path, {
+      headers: uploadToken ? { "X-Upload-Token": uploadToken } : {},
+    });
+    if (res.status === 200) return res.json();
+    await throwMonetize(res);
+  });
+}
+
+export function fetchMonetizeAccess({ topicId, postTs } = {}) {
+  if (!monetizeOn()) throw new Error("monetize off");
+  const topic = bareAccount(topicId);
+  const ts = normalizeConsensusTs(postTs);
+  if (!topic || !ts) throw new Error(UPLOAD_FAILED);
+  const path = `/api/monetize/access?topic=${encodeURIComponent(topic)}&ts=${encodeURIComponent(ts)}`;
+  return monetizeAuth(async (uploadToken) => {
+    const res = await fetch(path, {
+      headers: uploadToken ? { "X-Upload-Token": uploadToken } : {},
+    });
+    if (res.status === 200) {
+      const json = await res.json().catch(() => null);
+      if (json && json.ok === true) return { ok: true };
+      throw new Error(UPLOAD_FAILED);
+    }
+    if (res.status === 402) {
+      try { await res.arrayBuffer(); } catch { /* unused */ }
+      return { ok: false, status: 402 };
+    }
+    await throwMonetize(res);
+  });
+}
+
+export function postMonetizeUnlock({ topicId, postTs, txId } = {}) {
+  if (!monetizeOn()) throw new Error("monetize off");
+  const topic = bareAccount(topicId);
+  const ts = normalizeConsensusTs(postTs);
+  if (!topic || !ts) throw new Error(UPLOAD_FAILED);
+  const payload = { topic, ts };
+  if (txId != null && txId !== "") payload.txId = txId;
+  return monetizeAuth(async (uploadToken) => {
+    const headers = { "Content-Type": "application/json" };
+    if (uploadToken) headers["X-Upload-Token"] = uploadToken;
+    const res = await fetch("/api/monetize/unlock", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (res.status === 200) {
+      const blob = await res.blob();
+      const mime = String(res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      return { blob, mime };
+    }
+    await throwMonetize(res);
+  });
+}
+
+export { unlockGatedPost } from "./gatedunlock.js";
+
 // One upload at a time across the draw form's fields: a post's pictures
 // hold this for their whole batch.
 export function uploadBusy() {

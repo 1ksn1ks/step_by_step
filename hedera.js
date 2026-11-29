@@ -18,7 +18,10 @@ import {
   createChunkAssembler,
   ingestMirrorRows,
   openWatermark,
+  utf8ByteLength,
 } from './hcschunks.js';
+import { MAX_TINYBAR, MEMO_MAX_BYTES, bareAccount, normalizeConsensusTs } from './donationmath.js';
+import { parseTinybar } from './gatedpost.js';
 import { freezeOneHcsChunk } from './hcssplit.js';
 
 // A multi-chunk failure stays up until the next send, so the "sent X of N"
@@ -223,6 +226,38 @@ export async function sendHbarDonation({ toAccountId, tinybar, memo }) {
     .addHbarTransfer(connectedAccountId(), amount.negated())
     .addHbarTransfer(target, amount);
   if (memo) transaction.setTransactionMemo(memo);
+  const txResponse = await transaction.executeWithSigner(signer);
+  const receipt = await txResponse.getReceiptWithSigner(signer);
+  const status = receipt && receipt.status && receipt.status.toString();
+  if (status && status !== 'SUCCESS') throw new Error(status);
+  const txId = txResponse.transactionId && txResponse.transactionId.toString();
+  if (!txId) throw new Error('missing transaction id');
+  return txId;
+}
+
+// Buyer pays the quote. The creator and the app account are the only credits.
+// A zero credit is omitted. The app key is not used.
+export async function sendPaidUnlockTransfer({ creatorAccountId, appAccountId, priceTiny, creatorTiny, appTiny, memo }) {
+  const env = import.meta.env;
+  if (!env || env.VITE_MONETIZE !== '1') throw new Error('monetize off');
+  const price = parseTinybar(priceTiny);
+  const creatorAmt = parseTinybar(creatorTiny);
+  const appAmt = parseTinybar(appTiny);
+  if (price == null || price < 1n || price > MAX_TINYBAR) throw new Error('bad price');
+  if (creatorAmt == null || creatorAmt > MAX_TINYBAR || appAmt == null || appAmt > MAX_TINYBAR) throw new Error('bad price');
+  if (creatorAmt + appAmt !== price) throw new Error('bad price');
+  const creator = bareAccount(creatorAccountId);
+  const app = bareAccount(appAccountId);
+  const buyer = bareAccount(connectedAccountId());
+  if (!creator || !app || !buyer) throw new Error('bad account');
+  if (buyer === creator || buyer === app || creator === app) throw new Error('not distinct');
+  const memoTs = normalizeConsensusTs(memo);
+  if (!memoTs || utf8ByteLength(memoTs) > MEMO_MAX_BYTES) throw new Error('bad memo');
+  const transaction = new TransferTransaction()
+    .addHbarTransfer(connectedAccountId(), Hbar.fromTinybars(price.toString()).negated());
+  if (creatorAmt >= 1n) transaction.addHbarTransfer(creator, Hbar.fromTinybars(creatorAmt.toString()));
+  if (appAmt >= 1n) transaction.addHbarTransfer(app, Hbar.fromTinybars(appAmt.toString()));
+  transaction.setTransactionMemo(memoTs);
   const txResponse = await transaction.executeWithSigner(signer);
   const receipt = await txResponse.getReceiptWithSigner(signer);
   const status = receipt && receipt.status && receipt.status.toString();

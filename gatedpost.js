@@ -39,6 +39,82 @@ export function monetizeOn() {
   return !!(env && env.VITE_MONETIZE === "1");
 }
 
+// Same integer tinybar parse as the server. Empty is not zero.
+export function parseTinybar(value) {
+  if (typeof value === "bigint") return value >= 0n ? value : null;
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value < 0) return null;
+    return BigInt(value);
+  }
+  const text = String(value == null ? "" : value).trim();
+  if (!/^\d{1,20}$/.test(text)) return null;
+  try {
+    return BigInt(text);
+  } catch {
+    return null;
+  }
+}
+
+// The quote must send the cut. Empty is not 10.
+export function parseCut(value) {
+  if (typeof value === "number") {
+    if (!Number.isInteger(value) || value < 0 || value > 100) return null;
+    return value;
+  }
+  if (typeof value === "bigint") {
+    if (value < 0n || value > 100n) return null;
+    return Number(value);
+  }
+  const text = String(value == null ? "" : value).trim();
+  if (!/^\d{1,3}$/.test(text)) return null;
+  const n = Number(text);
+  if (n > 100) return null;
+  return n;
+}
+
+// Nearest tinybar, halfway up. The two credits sum to the price.
+export function splitPaidAmounts(priceTiny, cut) {
+  const price = parseTinybar(priceTiny);
+  const pct = parseCut(cut);
+  if (price == null || price < 1n || price > MAX_TINYBAR || pct == null) return null;
+  const appTiny = (price * BigInt(pct) + 50n) / 100n;
+  const creatorTiny = price - appTiny;
+  return { priceTiny: price, creatorTiny, appTiny, cut: pct };
+}
+
+// Amounts come from the quote. priceHbar on a gate is not read.
+export function readPaidQuote(json, input) {
+  if (!json || typeof json !== "object" || Array.isArray(json) || json.ok !== true) return null;
+  const type = json.type == null ? "" : String(json.type).trim().toLowerCase();
+  if (type === "token" || type === "allow") return { ok: true, paid: false, type };
+  if (type && type !== "paid") return null;
+  const spec = input || {};
+  const want = normalizeConsensusTs(spec.postTs);
+  const postTs = normalizeConsensusTs(json.postTs);
+  const memo = normalizeConsensusTs(json.memo);
+  if (!want || postTs !== want || memo !== want) return null;
+  const buyer = bareAccount(spec.buyer);
+  const creator = bareAccount(json.creator);
+  const appAccount = bareAccount(json.appAccount);
+  if (!buyer || !creator || !appAccount) return null;
+  if (buyer === creator || buyer === appAccount || creator === appAccount) return null;
+  const split = splitPaidAmounts(json.priceTiny, json.cut);
+  const creatorTiny = parseTinybar(json.creatorTiny);
+  const appTiny = parseTinybar(json.appTiny);
+  if (!split || creatorTiny == null || appTiny == null) return null;
+  if (split.priceTiny !== parseTinybar(json.priceTiny) || creatorTiny !== split.creatorTiny || appTiny !== split.appTiny) return null;
+  return {
+    postTs,
+    creator,
+    appAccount,
+    cut: split.cut,
+    priceTiny: split.priceTiny,
+    creatorTiny: split.creatorTiny,
+    appTiny: split.appTiny,
+    memo,
+  };
+}
+
 function parseMin(value) {
   if (value == null || value === "") return 1;
   const n = Number(value);

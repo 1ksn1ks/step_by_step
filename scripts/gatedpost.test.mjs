@@ -6,12 +6,16 @@ import {
   gateForPost,
   indexGatedMessages,
   monetizeOn,
+  parseCut,
   parsePostGate,
   readGatedDraft,
   readGatedMessage,
+  readPaidQuote,
   setGatedDraft,
+  splitPaidAmounts,
   waitPostConsensusTs,
 } from "../gatedpost.js";
+import { unlockGatedPost } from "../gatedunlock.js";
 
 const PAYER = "0.0.200";
 const OTHER = "0.0.300";
@@ -300,4 +304,153 @@ test("waitPostConsensusTs uses the first chunk timestamp for a two-chunk post", 
   assert.equal(got, firstTs);
   assert.notEqual(got, lastTs);
   assert.equal(calls.some((url) => url.endsWith("/messages/11")), false);
+});
+
+const BUYER = "0.0.100";
+const CREATOR = "0.0.200";
+const APP = "0.0.300";
+const HALF = 50_000_000n;
+
+function paidQuote(extra = {}) {
+  return {
+    ok: true,
+    postTs: POST_TS,
+    creator: CREATOR,
+    appAccount: APP,
+    cut: 10,
+    priceTiny: "50000000",
+    creatorTiny: "45000000",
+    appTiny: "5000000",
+    memo: POST_TS,
+    ...extra,
+  };
+}
+
+test("splitPaidAmounts matches the server cut", () => {
+  const half = splitPaidAmounts(HALF, 10);
+  assert.equal(half.appTiny, 5_000_000n);
+  assert.equal(half.creatorTiny, 45_000_000n);
+  assert.equal(half.appTiny + half.creatorTiny, half.priceTiny);
+  const one = splitPaidAmounts(1n, 10);
+  assert.equal(one.appTiny, 0n);
+  assert.equal(one.creatorTiny, 1n);
+  assert.equal(splitPaidAmounts(1n, 50).appTiny, 1n);
+  assert.equal(splitPaidAmounts(1n, 50).creatorTiny, 0n);
+  const all = splitPaidAmounts(HALF, 100);
+  assert.equal(all.creatorTiny, 0n);
+  assert.equal(all.appTiny, HALF);
+  assert.equal(parseCut(""), null);
+  assert.equal(parseCut(null), null);
+  assert.equal(splitPaidAmounts(HALF, ""), null);
+});
+
+test("readPaidQuote checks the recomputed split", () => {
+  const quote = readPaidQuote(paidQuote(), { postTs: POST_TS, buyer: BUYER });
+  assert.equal(quote.priceTiny, HALF);
+  assert.equal(quote.creatorTiny, 45_000_000n);
+  assert.equal(quote.appTiny, 5_000_000n);
+  assert.equal(quote.memo, POST_TS);
+  assert.equal(readPaidQuote(paidQuote({ memo: "1700000002.000000000" }), { postTs: POST_TS, buyer: BUYER }), null);
+  assert.equal(readPaidQuote(paidQuote(), { postTs: "1700000002.000000000", buyer: BUYER }), null);
+  assert.equal(readPaidQuote(paidQuote(), { postTs: POST_TS, buyer: CREATOR }), null);
+  assert.equal(readPaidQuote(paidQuote({ appAccount: CREATOR }), { postTs: POST_TS, buyer: BUYER }), null);
+  assert.equal(readPaidQuote(paidQuote({ appTiny: "5000001" }), { postTs: POST_TS, buyer: BUYER }), null);
+  assert.deepEqual(readPaidQuote({ ok: true, type: "token" }, { postTs: POST_TS, buyer: BUYER }), {
+    ok: true,
+    paid: false,
+    type: "token",
+  });
+  assert.equal(readPaidQuote({ ok: true, type: "public", priceHbar: "0.5" }, { postTs: POST_TS, buyer: BUYER }), null);
+  const tiny = readPaidQuote(paidQuote({
+    cut: 10,
+    priceTiny: "1",
+    creatorTiny: "1",
+    appTiny: "0",
+  }), { postTs: POST_TS, buyer: BUYER });
+  assert.equal(tiny.priceTiny, 1n);
+  assert.equal(tiny.appTiny, 0n);
+  assert.equal(readPaidQuote(paidQuote({
+    priceHbar: "0.00000001",
+    priceTiny: "1",
+    creatorTiny: "0",
+    appTiny: "10000000",
+  }), { postTs: POST_TS, buyer: BUYER }), null);
+});
+
+test("unlock retries the same tx and access does not pay", async () => {
+  let sends = 0;
+  let quotes = 0;
+  const txId = "0.0.100@1700000099.000000001";
+  const postTs = "1700000003.000000000";
+  const quote = paidQuote({ postTs, memo: postTs });
+  const args = {
+    enabled: true,
+    account: BUYER,
+    topicId: "0.0.9",
+    postTs,
+    fetchAccess: async () => ({ ok: false, status: 402 }),
+    fetchQuote: async () => {
+      quotes += 1;
+      return quote;
+    },
+    postUnlock: async (body) => {
+      const err = new Error("transaction not found");
+      err.status = 404;
+      assert.equal(body.txId, txId);
+      throw err;
+    },
+    sendTransfer: async () => {
+      sends += 1;
+      return txId;
+    },
+  };
+  await assert.rejects(() => unlockGatedPost(args), (err) => err.message === "transaction not found");
+  await assert.rejects(() => unlockGatedPost(args), (err) => err.message === "transaction not found");
+  assert.equal(sends, 1);
+  assert.equal(quotes, 1);
+
+  let paid = 0;
+  const opened = await unlockGatedPost({
+    enabled: true,
+    account: BUYER,
+    topicId: "0.0.9",
+    postTs: "1700000004.000000000",
+    fetchAccess: async () => ({ ok: true }),
+    fetchQuote: async () => {
+      throw new Error("quote");
+    },
+    postUnlock: async (body) => {
+      assert.equal(body.txId, undefined);
+      return { blob: new Blob(["ok"]), mime: "image/png" };
+    },
+    sendTransfer: async () => {
+      paid += 1;
+      return txId;
+    },
+  });
+  assert.equal(paid, 0);
+  assert.equal(opened.mime, "image/png");
+
+  let cleared = 0;
+  const badTs = "1700000005.000000000";
+  const bad = {
+    enabled: true,
+    account: BUYER,
+    topicId: "0.0.9",
+    postTs: badTs,
+    fetchAccess: async () => ({ ok: false, status: 402 }),
+    fetchQuote: async () => paidQuote({ postTs: badTs, memo: badTs }),
+    postUnlock: async () => {
+      const err = new Error("wrong memo");
+      err.status = 400;
+      throw err;
+    },
+    sendTransfer: async () => {
+      cleared += 1;
+      return txId;
+    },
+  };
+  await assert.rejects(() => unlockGatedPost(bad), (err) => err.message === "wrong memo");
+  await assert.rejects(() => unlockGatedPost(bad), (err) => err.message === "wrong memo");
+  assert.equal(cleared, 2);
 });

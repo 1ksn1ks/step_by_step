@@ -65,7 +65,7 @@ Today `readUploadBody` in `server/index.js` (about line 2288) buffers each uploa
 
 ## Globe
 
-A gated marker shows the blurred preview, a lock, and the unlock condition (holders, price, or allowlist). Unlock: the user signs, the server checks the mirror, decrypts, and sends the plaintext.
+A gated marker shows the blurred preview, a lock, and the unlock condition (holders, price, or allowlist). Unlock calls `unlockGatedPost`. The buyer transfer uses the quote's split, recomputed on the client, and a 0 credit is omitted. The server checks the mirror, decrypts, and sends the plaintext.
 
 Plug-in points only. No layout in this doc.
 
@@ -110,6 +110,6 @@ One prompt at a time on this repo. Existing tests must still pass. Each step sta
 2. This module (`server/monetize.js`): split amounts, the mirror payment check, holders check, allowlist check, server-side encrypt and decrypt, and the sweep helper. No routes, no SQLite unlock row, and no live transfer. Tests are `scripts/monetize.test.mjs` with a fake mirror.
 3. Done. Seal, quote, access, and unlock are behind the flag, with the wallet-signed upload token even when `REQUIRE_UPLOAD_AUTH` is off. Gated fields come from the topic message, not the client. The live sweep runs when the flag and env parse.
 4. Done. With `VITE_MONETIZE=1`, a real in-memory gate is added on the public marker message in `rest.js` (messageObj about line 1840) and the public polygon message (about line 2042). A post with no gate stays the current JSON. After Mirror has that post's consensus timestamp, the plaintext goes to `POST /api/monetize/seal` with the signed upload token. The second topic message is `{gated:{post,url,sha256,header,size,mime}}`. No key is in the browser. `processallmessages.js` passes `gate` and `gated` when the flag is on. There is no new visible control.
-5. Grok Build, client: the buyer's split `TransferTransaction`, beside `sendHbarDonation` in `hedera.js`.
+5. Done. `sendPaidUnlockTransfer` in `hedera.js` sits beside `sendHbarDonation`. Unlock calls `unlockGatedPost`. The transfer uses the quote's split, recomputed on the client, and a 0 credit is omitted. The same tx id is presented again from the in-memory pending map. That is not a second payment. No UI in this step.
 6. Claude, UI: a per-post visibility picker, and a lock and blur in the popup, with Unlock. Visual only, no pixel sizes, behind the flag. Keep every existing element.
 7. Later: the paid bigger-video upload.
