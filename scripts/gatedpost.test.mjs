@@ -10,9 +10,11 @@ import {
   parsePostGate,
   gatedSubmit,
   readGatedDraft,
+  readGatedLock,
   readGatedMessage,
   readPaidQuote,
   setGatedDraft,
+  setGatedLock,
   splitPaidAmounts,
   waitPostConsensusTs,
 } from "../gatedpost.js";
@@ -24,8 +26,8 @@ const POST_TS = "1700000001.000000000";
 const SHA = "ab".repeat(32);
 
 beforeEach(() => {
-  clearGatedDraft("marker");
-  clearGatedDraft("polygon");
+  setGatedLock("marker", null);
+  setGatedLock("polygon", null);
 });
 
 function png() {
@@ -121,6 +123,7 @@ test("gateForPost stays off the public JSON until a real gate is enabled", () =>
 test("gatedSubmit refuses a draft that does not parse", () => {
   const file = png();
   assert.deepEqual(gatedSubmit("marker", true), { ok: true, gate: null });
+  setGatedLock("marker", { type: "paid", priceHbar: "0.5" });
   setGatedDraft("marker", { gate: { type: "paid", priceHbar: "0.5" }, file });
   assert.deepEqual(gatedSubmit("marker", false), { ok: true, gate: null });
   assert.deepEqual(gatedSubmit("marker", true), { ok: true, gate: gateForPost("marker", true) });
@@ -134,6 +137,20 @@ test("gatedSubmit refuses a draft that does not parse", () => {
   setGatedDraft("marker", { gate: { type: "paid", priceHbar: "nope" }, file });
   assert.deepEqual(gatedSubmit("marker", true), { ok: false });
   assert.ok(readGatedDraft("marker"));
+});
+
+test("a shown lock without a usable file is not sent as public", () => {
+  const paid = { type: "paid", priceHbar: "0.5" };
+  setGatedLock("marker", paid);
+  assert.deepEqual(gatedSubmit("marker", true), { ok: false });
+  setGatedDraft("marker", { gate: paid, file: png() });
+  assert.deepEqual(gatedSubmit("marker", true), { ok: true, gate: { type: "paid", priceHbar: "0.5" } });
+  setGatedLock("marker", null);
+  assert.equal(readGatedLock("marker"), null);
+  assert.equal(readGatedDraft("marker"), null);
+  assert.deepEqual(gatedSubmit("marker", true), { ok: true, gate: null });
+  setGatedLock("marker", paid);
+  assert.deepEqual(gatedSubmit("marker", false), { ok: true, gate: null });
 });
 
 test("indexGatedMessages keeps the latest matching file message", () => {

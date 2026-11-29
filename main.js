@@ -24,6 +24,8 @@ import './extracttopic.js'
 import './rest.js'
 import './uploadmedia.js'
 import './drawpreview.js'
+// Gated post picker on the Draw form (off unless VITE_MONETIZE=1).
+import './gatedui.js'
 // Up to four pictures per post in the draw form (after the uploader).
 import './postgallery.js'
 // 📚 STACK > Start new month (a year topic's monthly archive).

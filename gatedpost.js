@@ -33,6 +33,9 @@ const GATED_MIME = new Set([
 ]);
 
 const drafts = new Map();
+// The lock the creator picked, per kind. A shown lock with no usable draft
+// must not go out as a public post.
+const locks = new Map();
 
 export function monetizeOn() {
   const env = import.meta.env;
@@ -211,6 +214,16 @@ export function readGatedDraft(kind) {
   return drafts.get(kind) || null;
 }
 
+export function setGatedLock(kind, gate) {
+  if (kind !== "marker" && kind !== "polygon") return;
+  if (!gate) { locks.delete(kind); clearGatedDraft(kind); return; }
+  locks.set(kind, gate);
+}
+
+export function readGatedLock(kind) {
+  return locks.get(kind) || null;
+}
+
 // The object JSON.stringify puts on marker.data.gate or polygon.data.gate.
 export function gateForPost(kind, enabled = monetizeOn()) {
   if (!enabled) return null;
@@ -224,12 +237,12 @@ export function gateForPost(kind, enabled = monetizeOn()) {
   return null;
 }
 
-// No draft, or the flag off, is a public post. A stored draft that does
-// not parse must not be sent.
+// No lock, or the flag off, is a public post, even with a draft sitting
+// there. A stored lock whose draft is missing or does not parse must not
+// be sent. The lock and the draft stay as they are.
 export function gatedSubmit(kind, enabled = monetizeOn()) {
-  const draft = readGatedDraft(kind);
-  if (!draft) return { ok: true, gate: null };
   if (!enabled) return { ok: true, gate: null };
+  if (!readGatedLock(kind)) return { ok: true, gate: null };
   const gate = gateForPost(kind, enabled);
   if (!gate) return { ok: false };
   return { ok: true, gate };

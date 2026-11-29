@@ -24,6 +24,7 @@ import { bindMarkerHold, holdMoveLimit } from './markerhold.js';
 import { isPointerOnGlobe } from './onglobe.js';
 import { forgetLoop, pictureElement } from './loopmedia.js';
 import { closeMarkerStack, isMarkerStackOpenFor, openMarkerStack } from './markerstack.js';
+import { mountGatedPopup } from './gatedui.js';
 
 
 
@@ -590,6 +591,7 @@ function openFeaturePopup(feature, popup) {
   closePressAnchor(); // a marker popup replaces the 🗺/📡 pin too
   popup.options.anchor = popupSideFor(map, feature.geometry.coordinates);
   popup.setLngLat(feature.geometry.coordinates).addTo(map).setDOMContent(node);
+  mountGatedPopup(node, feature.properties._shareRecord || feature.properties.popupData);
   animateMapTo(map, feature.geometry.coordinates, null);
   applyAllStyles();
   changePopupState(true);

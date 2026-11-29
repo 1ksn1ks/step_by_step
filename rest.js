@@ -13,7 +13,8 @@ import { swapBioAction, swapBioMessage } from './server/swapbio.js';
 import { capMessageField } from './bytecap.js';
 import { associationCutWarning, associationMirrorPaths } from './swapoffer.js';
 import { bareAccount } from './donationmath.js';
-import { clearGatedDraft, gatedSubmit, readGatedDraft, waitPostConsensusTs } from './gatedpost.js';
+import { clearGatedDraft, gatedSubmit, readGatedDraft, setGatedDraft, setGatedLock, waitPostConsensusTs } from './gatedpost.js';
+import { dropGatedRetry, keepGatedRetry } from './gatedui.js';
 import { connectProfileTopic, removeProfileTopic } from './followtopic';
 import { debounce } from './debounce';
 import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword } from './sodium' 
@@ -1802,6 +1803,26 @@ async function attachGatedDraft(kind, topicId, receipt, body, startedSec, anchor
   clearGatedDraft(kind);
 }
 
+// Retry lock: the same post and file again. It never sends a new post.
+async function retryGatedAttach(stash) {
+  setGatedDraft(stash.kind, stash.draft);
+  try {
+    await attachGatedDraft(stash.kind, stash.topicId, stash.receipt, stash.body, stash.startedSec, stash.anchor);
+  } catch (err) {
+    clearGatedDraft(stash.kind);
+    toast.error(GATED_ATTACH_FAILED);
+    throw err;
+  }
+}
+
+// The post is up but its file did not attach. The file waits for Retry
+// lock only, so the next post of this kind starts Public.
+function keepFailedAttach(kind, stash) {
+  clearGatedDraft(kind);
+  setGatedLock(kind, null);
+  keepGatedRetry(kind, { kind, ...stash }, retryGatedAttach);
+}
+
 document.getElementById("submit-button-Create_Marker").addEventListener("click", async () => {
      try {
        if (!signer) {
@@ -1860,13 +1881,18 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
          message
        );
        console.log('Receipt:', receipt);
+       dropGatedRetry("marker");
        reportMarker(topicId, cord, title, cleanUrl, msg, connectedAccount);
+       const gatedDraft = gate ? readGatedDraft("marker") : null;
        if (gate) {
          try {
            await attachGatedDraft("marker", topicId, receipt, message, startedSec, document.getElementById("submit-button-Create_Marker"));
          } catch {
            toast.error(GATED_ATTACH_FAILED);
          }
+       }
+       if (gatedDraft && readGatedDraft("marker")) {
+         keepFailedAttach("marker", { topicId, receipt, body: message, startedSec, draft: gatedDraft, anchor: document.getElementById("submit-button-Create_Marker") });
        }
      } catch (error) {
        console.error('Error submitting message:', error);
@@ -2078,12 +2104,17 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
          message
        );
        console.log('Receipt:', receipt);
+       dropGatedRetry("polygon");
+       const gatedDraft = gate ? readGatedDraft("polygon") : null;
        if (gate) {
          try {
            await attachGatedDraft("polygon", topicId, receipt, message, startedSec, document.getElementById("submit-button-Create_Polygon"));
          } catch {
            toast.error(GATED_ATTACH_FAILED);
          }
+       }
+       if (gatedDraft && readGatedDraft("polygon")) {
+         keepFailedAttach("polygon", { topicId, receipt, body: message, startedSec, draft: gatedDraft, anchor: document.getElementById("submit-button-Create_Polygon") });
        }
 
      } catch (error) {

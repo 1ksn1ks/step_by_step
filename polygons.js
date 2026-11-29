@@ -24,6 +24,7 @@ import { isPointerOnGlobe } from './onglobe.js';
 import { advanceIpfsImage, armIpfsAttempt, clearIpfsAttempt, preferGateway } from './ipfsimage.js';
 import { formatSliderValue, applySliderValueWidth } from './slidervalue.js';
 import { COVER_VIDEO_MAX_SECONDS } from './covervideolimit.js';
+import { mountGatedPopup } from './gatedui.js';
 
 
 
@@ -1574,6 +1575,7 @@ async function addPolygonSource(map, polygon, sourceId, layerId, maskLayerId) {
               .setLngLat(e.lngLat)
               .setDOMContent(description)
               .addTo(map);
+            mountGatedPopup(description, polygon.popupData);
             animateMapTo(map, targetLngLat, null);
             activePolygonPopups.push(popup);
             applyAllStyles();

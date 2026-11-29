@@ -895,6 +895,32 @@
                   <div class="popup-dock draw-popup-topic-row">
                     <span id="draw-marker-topic" class="popup-top-topic draw-popup-topic" contenteditable="true" role="textbox" aria-label="Topic" data-placeholder="Topic id/domain/account id" data-max="100"></span>
                   </div>
+                  <div class="draw-gate" data-gate-kind="marker" hidden>
+                    <div class="draw-submit-row" role="group" aria-label="Who opens the locked file">
+                      <button type="button" class="toolbar-column-btns" data-gate-type="public" aria-pressed="true">Public</button>
+                      <button type="button" class="toolbar-column-btns" data-gate-type="token" aria-pressed="false">Holders</button>
+                      <button type="button" class="toolbar-column-btns" data-gate-type="paid" aria-pressed="false">Paid</button>
+                      <button type="button" class="toolbar-column-btns" data-gate-type="allow" aria-pressed="false">Allowlist</button>
+                    </div>
+                    <div class="draw-coord-fields draw-coord-fields-pair" data-gate-for="token" hidden>
+                      <textarea class="toolbar-column" rows="1" data-gate-field="id" placeholder="Token id 0.0.Z" aria-label="Token id"></textarea>
+                      <textarea class="toolbar-column" rows="1" data-gate-field="min" inputmode="numeric" placeholder="Min (1)" aria-label="Minimum held"></textarea>
+                    </div>
+                    <div class="draw-coord-fields" data-gate-for="paid" hidden>
+                      <textarea class="toolbar-column" rows="1" data-gate-field="price" inputmode="decimal" placeholder="Price in HBAR" aria-label="Price in HBAR"></textarea>
+                    </div>
+                    <div class="draw-coord-fields" data-gate-for="allow" hidden>
+                      <textarea class="toolbar-column" rows="1" data-gate-field="accounts" placeholder="Account ids 0.0.A, 0.0.B" aria-label="Allowlist account ids"
+                      oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px';"></textarea>
+                    </div>
+                    <div class="draw-submit-row" data-gate-for="file" hidden>
+                      <button type="button" class="toolbar-column-btns" data-gate-file-btn>🔒 Locked file</button>
+                    </div>
+                    <input type="file" data-gate-file accept="image/png,image/jpeg,image/gif,image/webp,video/webm,video/mp4,video/quicktime" hidden>
+                    <div class="draw-submit-row" data-gate-retry hidden>
+                      <button type="button" class="toolbar-column-btns">🔒 Retry lock</button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -969,6 +995,32 @@
                   </div>
                   <div class="popup-dock draw-popup-topic-row">
                     <span id="draw-polygon-topic" class="popup-top-topic draw-popup-topic" contenteditable="true" role="textbox" aria-label="Topic" data-placeholder="Topic id/domain/account id" data-max="100"></span>
+                  </div>
+                  <div class="draw-gate" data-gate-kind="polygon" hidden>
+                    <div class="draw-submit-row" role="group" aria-label="Who opens the locked file">
+                      <button type="button" class="toolbar-column-btns" data-gate-type="public" aria-pressed="true">Public</button>
+                      <button type="button" class="toolbar-column-btns" data-gate-type="token" aria-pressed="false">Holders</button>
+                      <button type="button" class="toolbar-column-btns" data-gate-type="paid" aria-pressed="false">Paid</button>
+                      <button type="button" class="toolbar-column-btns" data-gate-type="allow" aria-pressed="false">Allowlist</button>
+                    </div>
+                    <div class="draw-coord-fields draw-coord-fields-pair" data-gate-for="token" hidden>
+                      <textarea class="toolbar-column" rows="1" data-gate-field="id" placeholder="Token id 0.0.Z" aria-label="Token id"></textarea>
+                      <textarea class="toolbar-column" rows="1" data-gate-field="min" inputmode="numeric" placeholder="Min (1)" aria-label="Minimum held"></textarea>
+                    </div>
+                    <div class="draw-coord-fields" data-gate-for="paid" hidden>
+                      <textarea class="toolbar-column" rows="1" data-gate-field="price" inputmode="decimal" placeholder="Price in HBAR" aria-label="Price in HBAR"></textarea>
+                    </div>
+                    <div class="draw-coord-fields" data-gate-for="allow" hidden>
+                      <textarea class="toolbar-column" rows="1" data-gate-field="accounts" placeholder="Account ids 0.0.A, 0.0.B" aria-label="Allowlist account ids"
+                      oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px';"></textarea>
+                    </div>
+                    <div class="draw-submit-row" data-gate-for="file" hidden>
+                      <button type="button" class="toolbar-column-btns" data-gate-file-btn>🔒 Locked file</button>
+                    </div>
+                    <input type="file" data-gate-file accept="image/png,image/jpeg,image/gif,image/webp,video/webm,video/mp4,video/quicktime" hidden>
+                    <div class="draw-submit-row" data-gate-retry hidden>
+                      <button type="button" class="toolbar-column-btns">🔒 Retry lock</button>
+                    </div>
                   </div>
                 </div>
               </div>
