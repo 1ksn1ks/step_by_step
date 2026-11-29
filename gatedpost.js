@@ -224,6 +224,17 @@ export function gateForPost(kind, enabled = monetizeOn()) {
   return null;
 }
 
+// No draft, or the flag off, is a public post. A stored draft that does
+// not parse must not be sent.
+export function gatedSubmit(kind, enabled = monetizeOn()) {
+  const draft = readGatedDraft(kind);
+  if (!draft) return { ok: true, gate: null };
+  if (!enabled) return { ok: true, gate: null };
+  const gate = gateForPost(kind, enabled);
+  if (!gate) return { ok: false };
+  return { ok: true, gate };
+}
+
 // A second topic message. A url anywhere except gated.url is ignored.
 export function readGatedMessage(parsed, messageTs, messagePayer) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;

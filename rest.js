@@ -13,7 +13,7 @@ import { swapBioAction, swapBioMessage } from './server/swapbio.js';
 import { capMessageField } from './bytecap.js';
 import { associationCutWarning, associationMirrorPaths } from './swapoffer.js';
 import { bareAccount } from './donationmath.js';
-import { clearGatedDraft, gateForPost, readGatedDraft, waitPostConsensusTs } from './gatedpost.js';
+import { clearGatedDraft, gatedSubmit, readGatedDraft, waitPostConsensusTs } from './gatedpost.js';
 import { connectProfileTopic, removeProfileTopic } from './followtopic';
 import { debounce } from './debounce';
 import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword } from './sodium' 
@@ -1768,6 +1768,7 @@ document.getElementById("load-topic-rules-for-utility").addEventListener("click"
  });
  
 const GATED_ATTACH_FAILED = "The post is up. The locked file did not attach.";
+const GATED_DRAFT_INVALID = "The locked file isn't valid. The post was not sent.";
 
 async function attachGatedDraft(kind, topicId, receipt, body, startedSec, anchor) {
   const draft = readGatedDraft(kind);
@@ -1833,12 +1834,18 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
              return;
            }
 
+       const gated = gatedSubmit("marker");
+       if (!gated.ok) {
+         toast.error(GATED_DRAFT_INVALID);
+         return;
+       }
+
        // Up to 4 pictures (postimages.js). With no picked cover, the dot
        // wears the first picture.
        const images = postImageArray("marker", cleanUrl);
        const cover = await postCover("marker", cleanCoverimage, document.getElementById("submit-button-Create_Marker"));
        const messageObj = {marker: {data: {title: title, image: images, coverimage: [cover], msg: msg, cord: cord }}};
-       const gate = gateForPost("marker");
+       const gate = gated.gate;
        if (gate) messageObj.marker.data.gate = gate;
        const message = JSON.stringify(messageObj);
        if (utf8ByteLength(message) > HCS_MESSAGE_MAX_BYTES) {
@@ -2032,6 +2039,12 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
          toast.error("Please enter valid coordinates in the format number,number for all four corners.");
          return;
        }
+
+       const gated = gatedSubmit("polygon");
+       if (!gated.ok) {
+         toast.error(GATED_DRAFT_INVALID);
+         return;
+       }
  
        // Create the desired coordinate string without additional array wrapping
        const cordString = formattedCord.map(cord => `[${cord.join(',')}]`).join(', '); // Join the valid coordinates
@@ -2050,7 +2063,7 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
            }
          }
        };
-       const gate = gateForPost("polygon");
+       const gate = gated.gate;
        if (gate) messageObj.polygon.data.gate = gate;
        const message = JSON.stringify(messageObj);
        if (utf8ByteLength(message) > HCS_MESSAGE_MAX_BYTES) {

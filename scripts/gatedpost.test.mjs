@@ -8,6 +8,7 @@ import {
   monetizeOn,
   parseCut,
   parsePostGate,
+  gatedSubmit,
   readGatedDraft,
   readGatedMessage,
   readPaidQuote,
@@ -115,6 +116,24 @@ test("gateForPost stays off the public JSON until a real gate is enabled", () =>
   assert.equal(readGatedDraft("nope"), null);
   setGatedDraft("marker", { gate: { type: "public" }, file });
   assert.equal(gateForPost("marker", true), null);
+});
+
+test("gatedSubmit refuses a draft that does not parse", () => {
+  const file = png();
+  assert.deepEqual(gatedSubmit("marker", true), { ok: true, gate: null });
+  setGatedDraft("marker", { gate: { type: "paid", priceHbar: "0.5" }, file });
+  assert.deepEqual(gatedSubmit("marker", false), { ok: true, gate: null });
+  assert.deepEqual(gatedSubmit("marker", true), { ok: true, gate: gateForPost("marker", true) });
+  setGatedDraft("marker", { gate: { type: "token", id: "0.0.9", min: 1 }, file });
+  assert.deepEqual(gatedSubmit("marker", true), { ok: true, gate: gateForPost("marker", true) });
+  setGatedDraft("marker", { gate: { type: "allow", accounts: ["0.0.4"] }, file });
+  assert.deepEqual(gatedSubmit("marker", true), { ok: true, gate: gateForPost("marker", true) });
+  setGatedDraft("marker", { gate: { type: "public" }, file });
+  assert.deepEqual(gatedSubmit("marker", true), { ok: false });
+  assert.ok(readGatedDraft("marker"));
+  setGatedDraft("marker", { gate: { type: "paid", priceHbar: "nope" }, file });
+  assert.deepEqual(gatedSubmit("marker", true), { ok: false });
+  assert.ok(readGatedDraft("marker"));
 });
 
 test("indexGatedMessages keeps the latest matching file message", () => {
