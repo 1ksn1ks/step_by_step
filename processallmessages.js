@@ -90,6 +90,7 @@ import { scene } from './threejs'
 import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword } from './sodium'
 import { signer, connectedAccount } from './web3';
 import { consensusOf } from './donationmath.js';
+import { indexGatedMessages, monetizeOn, parsePostGate } from './gatedpost.js';
 import { noteVisibleDonation } from './donations.js';
 import { createPostMenu } from './postmenu.js';
 import { createSwapTokenCard, paintSwapLinks, paintSwapToken } from './swapsheet.js';
@@ -112,6 +113,16 @@ import {
   radiusMode, setRadiusMode, customRadius, setCustomRadius, parseKm, RADIUS_PRESETS,
   withinRadius, radiusKm, radiusLabel,
 } from './arrowfilters.js';
+
+// Gate and the later file message. Absent unless the client flag is on
+// and this post's gate parses. No popup chrome here.
+function popupGateFields(index, message, data) {
+  if (!index || !monetizeOn()) return {};
+  const gate = parsePostGate(data && data.gate);
+  if (!gate.ok) return {};
+  const gated = index.get(consensusOf(message));
+  return { gate, gated: gated || null };
+}
 
 // A drawing counts toward the NFT allowance only when it is a real marker
 // or polygon. Likes, comments, deletes, and other messages do not.
@@ -3493,6 +3504,7 @@ if (rawResult.messages && Array.isArray(rawResult.messages)) {
           };
           const drawLoaded = async () => {
           const drawBatch = drawState.batch;
+          const gatedPosts = monetizeOn() ? indexGatedMessages(drawBatch) : null;
           for (let index = 0; index < drawBatch.length; index++) {
             const message = drawBatch[index];
             if (message && message.payer && payerWaiting(message.payer)) continue;
@@ -3588,6 +3600,7 @@ if (rawResult.messages && Array.isArray(rawResult.messages)) {
                       timestamp,
                       created: messageCreated(postCreated),
                       consensusTimestamp: consensusOf(message),
+                      ...popupGateFields(gatedPosts, message, parsedMessage.marker.data),
                       likeCountMarker: likeCountMapMarker.get(timestamp) || 0,
                       likedByMe: payerHasLike(payerActionsPerTimestamp, timestamp, 'likeMarker'),
                       comments: assembledComments(commentsMapMarker.get(timestamp), repliesMapMarker, likeCountMapMarker, dislikeCountMapMarker, payerActionsPerTimestamp, 'likeMarker'),
@@ -3670,6 +3683,7 @@ if (rawResult.messages && Array.isArray(rawResult.messages)) {
                         timestamp,
                         created: messageCreated(postCreated),
                       consensusTimestamp: consensusOf(message),
+                        ...popupGateFields(gatedPosts, message, parsedMessage.polygon.data),
                         likeCountPolygon: likeCountMapPolygon.get(timestamp) || 0,
                         likedByMe: payerHasLike(payerActionsPerTimestamp, timestamp, 'likePolygon'),
                         comments: assembledComments(commentsMapPolygon.get(timestamp), repliesMapPolygon, likeCountMapPolygon, dislikeCountMapPolygon, payerActionsPerTimestamp, 'likePolygon'),
@@ -6646,6 +6660,7 @@ if (rawResult && Array.isArray(rawResult)) {
           };
           const drawLoaded = async () => {
           const drawBatch = drawState.batch;
+          const gatedPosts = monetizeOn() ? indexGatedMessages(drawBatch) : null;
           for (let index = 0; index < drawBatch.length; index++) {
             const message = drawBatch[index];
             if (message && message.payer && payerWaiting(message.payer)) continue;
@@ -6749,6 +6764,7 @@ if (rawResult && Array.isArray(rawResult)) {
                       timestamp,
                       created: messageCreated(postCreated),
                       consensusTimestamp: consensusOf(message),
+                      ...popupGateFields(gatedPosts, message, parsedMessage.marker.data),
                       likeCountMarker: likeCountMapMarker.get(timestamp) || 0,
                       likedByMe: payerHasLike(payerActionsPerTimestamp, timestamp, 'likeMarker'),
                       comments: assembledComments(commentsMapMarker.get(timestamp), repliesMapMarker, likeCountMapMarker, dislikeCountMapMarker, payerActionsPerTimestamp, 'likeMarker'),
@@ -6831,6 +6847,7 @@ if (rawResult && Array.isArray(rawResult)) {
                         timestamp,
                         created: messageCreated(postCreated),
                       consensusTimestamp: consensusOf(message),
+                        ...popupGateFields(gatedPosts, message, parsedMessage.polygon.data),
                         likeCountPolygon: likeCountMapPolygon.get(timestamp) || 0,
                         likedByMe: payerHasLike(payerActionsPerTimestamp, timestamp, 'likePolygon'),
                         comments: assembledComments(commentsMapPolygon.get(timestamp), repliesMapPolygon, likeCountMapPolygon, dislikeCountMapPolygon, payerActionsPerTimestamp, 'likePolygon'),
@@ -7303,6 +7320,7 @@ if (rawResult && Array.isArray(rawResult)) {
           };
           const drawLoaded = async () => {
           const drawBatch = drawState.batch;
+          const gatedPosts = monetizeOn() ? indexGatedMessages(drawBatch) : null;
           for (let index = 0; index < drawBatch.length; index++) {
             const message = drawBatch[index];
             if (message && message.payer && payerWaiting(message.payer)) continue;
@@ -7408,6 +7426,7 @@ if (rawResult && Array.isArray(rawResult)) {
                       timestamp,
                       created: messageCreated(postCreated),
                       consensusTimestamp: consensusOf(message),
+                      ...popupGateFields(gatedPosts, message, parsedMessage.marker.data),
                       likeCountMarker: likeCountMapMarker.get(timestamp) || 0,
                       likedByMe: payerHasLike(payerActionsPerTimestamp, timestamp, 'likeMarker'),
                       comments: assembledComments(commentsMapMarker.get(timestamp), repliesMapMarker, likeCountMapMarker, dislikeCountMapMarker, payerActionsPerTimestamp, 'likeMarker'),
@@ -7493,6 +7512,7 @@ if (rawResult && Array.isArray(rawResult)) {
                         timestamp,
                         created: messageCreated(postCreated),
                       consensusTimestamp: consensusOf(message),
+                        ...popupGateFields(gatedPosts, message, parsedMessage.polygon.data),
                         likeCountPolygon: likeCountMapPolygon.get(timestamp) || 0,
                         likedByMe: payerHasLike(payerActionsPerTimestamp, timestamp, 'likePolygon'),
                         comments: assembledComments(commentsMapPolygon.get(timestamp), repliesMapPolygon, likeCountMapPolygon, dislikeCountMapPolygon, payerActionsPerTimestamp, 'likePolygon'),

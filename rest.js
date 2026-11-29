@@ -13,6 +13,7 @@ import { swapBioAction, swapBioMessage } from './server/swapbio.js';
 import { capMessageField } from './bytecap.js';
 import { associationCutWarning, associationMirrorPaths } from './swapoffer.js';
 import { bareAccount } from './donationmath.js';
+import { clearGatedDraft, gateForPost, readGatedDraft, waitPostConsensusTs } from './gatedpost.js';
 import { connectProfileTopic, removeProfileTopic } from './followtopic';
 import { debounce } from './debounce';
 import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword } from './sodium' 
@@ -32,7 +33,7 @@ import { parsePinInput, validatePinTokens } from './commentpin.js';
 import { readUniqueNft, rememberTopicAutoplay } from './coverautoplay.js';
 import { isOwnR2Image } from './r2public.js';
 import { isAppIconFile, squareCenterFile } from './imagecompress.js';
-import { uploadFace, uploadPostImage } from './uploadmedia.js';
+import { sealGatedFile, uploadFace, uploadPostImage } from './uploadmedia.js';
 
 
 
@@ -1766,6 +1767,40 @@ document.getElementById("load-topic-rules-for-utility").addEventListener("click"
              }
  });
  
+const GATED_ATTACH_FAILED = "The post is up. The locked file did not attach.";
+
+async function attachGatedDraft(kind, topicId, receipt, body, startedSec, anchor) {
+  const draft = readGatedDraft(kind);
+  if (!draft || !draft.file) return;
+  const postTs = await waitPostConsensusTs({
+    topicId,
+    receipt,
+    payer: connectedAccount,
+    body,
+    startedSec,
+  });
+  if (!postTs) throw new Error("gated");
+  const sealed = await sealGatedFile({ file: draft.file, topicId, postTs, anchor });
+  const size = sealed && typeof sealed.size === "number" ? sealed.size : 0;
+  if (!sealed || typeof sealed.url !== "string" || typeof sealed.sha256 !== "string" || typeof sealed.header !== "string" || typeof sealed.mime !== "string" || !Number.isSafeInteger(size) || size < 1) {
+    throw new Error("gated");
+  }
+  const second = JSON.stringify({
+    gated: {
+      post: postTs,
+      url: sealed.url,
+      sha256: sealed.sha256,
+      header: sealed.header,
+      size,
+      mime: sealed.mime,
+    },
+  });
+  if (utf8ByteLength(second) > HCS_CHUNK_SIZE) throw new Error("gated");
+  toast.info("Confirm in wallet 👛");
+  await sendMessage(topicId, second);
+  clearGatedDraft(kind);
+}
+
 document.getElementById("submit-button-Create_Marker").addEventListener("click", async () => {
      try {
        if (!signer) {
@@ -1803,6 +1838,8 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
        const images = postImageArray("marker", cleanUrl);
        const cover = await postCover("marker", cleanCoverimage, document.getElementById("submit-button-Create_Marker"));
        const messageObj = {marker: {data: {title: title, image: images, coverimage: [cover], msg: msg, cord: cord }}};
+       const gate = gateForPost("marker");
+       if (gate) messageObj.marker.data.gate = gate;
        const message = JSON.stringify(messageObj);
        if (utf8ByteLength(message) > HCS_MESSAGE_MAX_BYTES) {
          toast.error(HCS_TOO_LONG);
@@ -1810,12 +1847,20 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
        }
 
        if (utf8ByteLength(message) <= HCS_CHUNK_SIZE) toast.info("Confirm in wallet 👛");
+       const startedSec = Math.floor(Date.now() / 1000) - 5;
        const receipt = await sendMessage(
          topicId,
          message
        );
        console.log('Receipt:', receipt);
        reportMarker(topicId, cord, title, cleanUrl, msg, connectedAccount);
+       if (gate) {
+         try {
+           await attachGatedDraft("marker", topicId, receipt, message, startedSec, document.getElementById("submit-button-Create_Marker"));
+         } catch {
+           toast.error(GATED_ATTACH_FAILED);
+         }
+       }
      } catch (error) {
        console.error('Error submitting message:', error);
      }
@@ -2005,6 +2050,8 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
            }
          }
        };
+       const gate = gateForPost("polygon");
+       if (gate) messageObj.polygon.data.gate = gate;
        const message = JSON.stringify(messageObj);
        if (utf8ByteLength(message) > HCS_MESSAGE_MAX_BYTES) {
          toast.error(HCS_TOO_LONG);
@@ -2012,11 +2059,19 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
        }
  
        if (utf8ByteLength(message) <= HCS_CHUNK_SIZE) toast.info("Confirm in wallet 👛");
+       const startedSec = Math.floor(Date.now() / 1000) - 5;
        const receipt = await sendMessage(
          topicId,
          message
        );
        console.log('Receipt:', receipt);
+       if (gate) {
+         try {
+           await attachGatedDraft("polygon", topicId, receipt, message, startedSec, document.getElementById("submit-button-Create_Polygon"));
+         } catch {
+           toast.error(GATED_ATTACH_FAILED);
+         }
+       }
 
      } catch (error) {
        console.error('Error submitting message:', error);

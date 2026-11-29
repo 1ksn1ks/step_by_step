@@ -31,6 +31,8 @@ import {
 import { presentImage } from "./loopmedia.js";
 import { compressPostImage } from "./imagecompress.js";
 import { HCS_MESSAGE_MAX_BYTES } from "./hcschunks.js";
+import { bareAccount, normalizeConsensusTs } from "./donationmath.js";
+import { monetizeOn } from "./gatedpost.js";
 import {
   GIF_BROWSER_ERROR,
   GIF_TOO_BIG,
@@ -898,6 +900,87 @@ export async function uploadPostCover(file, kind, anchor) {
   } finally {
     pill.done();
   }
+}
+
+// A short server error can be shown. Bytes, hashes, and long tokens cannot.
+function safeServerError(value) {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (!text || text.length > 200) return "";
+  if (/^[A-Za-z0-9+/_=-]+$/.test(text) && text.length >= 24) return "";
+  return text;
+}
+
+function postGatedSeal({ file, topic, postTs, turnstile, uploadToken, onProgress }) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/monetize/seal");
+    xhr.responseType = "json";
+    const type = file && file.type ? file.type : "";
+    if (type) xhr.setRequestHeader("Content-Type", type);
+    if (uploadToken) xhr.setRequestHeader("X-Upload-Token", uploadToken);
+    xhr.setRequestHeader("X-Topic", topic);
+    xhr.setRequestHeader("X-Post-Ts", postTs);
+    if (turnstile) xhr.setRequestHeader("CF-Turnstile-Response", turnstile);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      const body = xhr.response && typeof xhr.response === "object" ? xhr.response : null;
+      if (xhr.status === 200 && body && body.ok === true) {
+        const size = typeof body.size === "number" && Number.isSafeInteger(body.size) && body.size >= 1 ? body.size : 0;
+        const url = typeof body.url === "string" ? body.url : "";
+        const sha256 = typeof body.sha256 === "string" ? body.sha256 : "";
+        const header = typeof body.header === "string" ? body.header : "";
+        const mime = typeof body.mime === "string" ? body.mime : "";
+        if (!url || !sha256 || !header || !mime || !size) {
+          reject(new Error(UPLOAD_FAILED));
+          return;
+        }
+        resolve({ url, sha256, header, size, mime });
+        return;
+      }
+      const serverError = body && typeof body.error === "string" ? safeServerError(body.error) : "";
+      const err = new Error(xhr.status === 401 || !serverError ? UPLOAD_FAILED : serverError);
+      err.status = xhr.status;
+      reject(err);
+    };
+    xhr.onerror = () => reject(new Error(UPLOAD_FAILED));
+    xhr.send(file);
+  });
+}
+
+// Plaintext goes to /api/monetize/seal only. The signed upload token is
+// required even when the normal upload flag is off. The file key is not read.
+export async function sealGatedFile({ file, topicId, postTs, anchor } = {}) {
+  if (!monetizeOn()) return null;
+  const topic = bareAccount(topicId);
+  const ts = normalizeConsensusTs(postTs);
+  if (!file || !topic || !ts) throw new Error(UPLOAD_FAILED);
+  const turnstile = await ensureTurnstileToken(anchor);
+  const send = async (uploadToken) => {
+    const pill = progressPill("Uploading 0%");
+    try {
+      return await postGatedSeal({
+        file,
+        topic,
+        postTs: ts,
+        turnstile,
+        uploadToken,
+        onProgress(ratio) {
+          pill.set(`Uploading ${Math.round(ratio * 100)}%`);
+        },
+      });
+    } finally {
+      pill.done();
+    }
+  };
+  return withUploadAuth({
+    account: connectedAccount,
+    storage: grantStorage,
+    sign: signUploadChallenge,
+    send,
+  });
 }
 
 // One upload at a time across the draw form's fields: a post's pictures
