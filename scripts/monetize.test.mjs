@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PrivateKey } from "@hashgraph/sdk";
 import { normalizeConsensusTs } from "../donationmath.js";
 import { encryptStream } from "../e2eemedia.js";
@@ -567,4 +568,47 @@ test("loadPostBody returns the parsed post from sqlite or the mirror", async () 
   assert.equal(missed.status, 404);
   const bad = await loadPostBody({ db: { prepare() { return { all() { return []; } }; } } }, "nope", POST_TS);
   assert.equal(bad.status, 400);
+});
+
+test("unlock gate caps concurrency and ten repeats of one post", () => {
+  const src = readFileSync(new URL("../server/index.js", import.meta.url), "utf8");
+  const start = src.indexOf("function createUnlockGate");
+  const open = src.indexOf("{", start);
+  let depth = 0;
+  let end = open;
+  for (; end < src.length; end++) {
+    if (src[end] === "{") depth += 1;
+    else if (src[end] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        end += 1;
+        break;
+      }
+    }
+  }
+  const createUnlockGate = new Function(`${src.slice(start, end)}\nreturn createUnlockGate;`)();
+  const route = src.slice(src.indexOf("const unlockGate = createUnlockGate"));
+  assert.match(route, /MONETIZE_UNLOCK_MAX_CONCURRENT/);
+  assert.match(route, /finally \{[\s\S]*unlockGate\.leave\(account\)/);
+
+  const gate = createUnlockGate(2, 10, 600_000);
+  assert.equal(gate.begin("0.0.1").ok, true);
+  assert.equal(gate.begin("0.0.1").ok, true);
+  assert.deepEqual(gate.begin("0.0.2"), { ok: false, retryAfter: 5 });
+  gate.leave("0.0.1");
+  assert.equal(gate.begin("0.0.2").ok, true);
+  gate.leave("0.0.1");
+  gate.leave("0.0.2");
+
+  const now = 1_000_000;
+  const post = "0.0.9\0" + POST_TS;
+  for (let n = 0; n < 10; n++) {
+    assert.equal(gate.begin("0.0.4").ok, true);
+    assert.equal(gate.allow("0.0.4", post, now).ok, true);
+    gate.leave("0.0.4");
+  }
+  assert.equal(gate.begin("0.0.4").ok, true);
+  assert.deepEqual(gate.allow("0.0.4", post, now), { ok: false, retryAfter: 600 });
+  gate.leave("0.0.4");
+  assert.equal(gate.allow("0.0.4", "0.0.8\0" + POST_TS, now).ok, true);
 });

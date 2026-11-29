@@ -4295,6 +4295,51 @@ async function startMonetizeSweep(monetize, config) {
   return kick;
 }
 
+// Same shape as beginUpload. MONETIZE_UNLOCK_MAX_CONCURRENT (default 2)
+// caps in-flight unlocks globally and per account. Ten unlocks of one post
+// per account per 10 minutes sit on top of the IP limiter. A full gate is
+// 429. The route releases the slot in finally.
+function createUnlockGate(max, perPost, windowMs) {
+  let inFlight = 0;
+  const byAccount = new Map();
+  const posts = new Map();
+  function prune(now) {
+    if (posts.size <= 4000) return;
+    for (const [key, bucket] of posts) {
+      if (now >= bucket.reset) posts.delete(key);
+    }
+  }
+  function begin(account) {
+    const mine = byAccount.get(account) || 0;
+    if (mine >= max || inFlight >= max) return { ok: false, retryAfter: 5 };
+    inFlight += 1;
+    byAccount.set(account, mine + 1);
+    return { ok: true, retryAfter: 0 };
+  }
+  function leave(account) {
+    inFlight = Math.max(0, inFlight - 1);
+    if (!account) return;
+    const mine = (byAccount.get(account) || 1) - 1;
+    if (mine <= 0) byAccount.delete(account);
+    else byAccount.set(account, mine);
+  }
+  function allow(account, postKey, now = Date.now()) {
+    prune(now);
+    const key = account + "\0" + postKey;
+    let bucket = posts.get(key);
+    if (!bucket || now >= bucket.reset) {
+      bucket = { reset: now + windowMs, count: 0 };
+      posts.set(key, bucket);
+    }
+    bucket.count += 1;
+    if (bucket.count > perPost) {
+      return { ok: false, retryAfter: Math.max(1, Math.ceil((bucket.reset - now) / 1000)) };
+    }
+    return { ok: true, retryAfter: 0 };
+  }
+  return { begin, leave, allow };
+}
+
 function mountMonetize(monetize, config, kick) {
   const {
     parseGate,
@@ -4493,14 +4538,33 @@ function mountMonetize(monetize, config, kick) {
     }
   });
 
+  const unlockGate = createUnlockGate(
+    envPositiveInt("MONETIZE_UNLOCK_MAX_CONCURRENT", 2),
+    10,
+    10 * 60 * 1000,
+  );
+
   app.post("/api/monetize/unlock", async (req, res) => {
+    let account = "";
+    let held = false;
     try {
       if (monetizeLimited(req, res)) return;
-      const account = monetizeAccount(req, res);
+      account = monetizeAccount(req, res);
       if (!account) return;
+      const slot = unlockGate.begin(account);
+      if (!slot.ok) {
+        res.setHeader("Retry-After", String(slot.retryAfter));
+        return sendJson(res, 429, "rate limit");
+      }
+      held = true;
       const body = req.body || {};
       const loaded = await loadGatedPost(body.topic, body.ts);
       if (loaded.error) return sendJson(res, loaded.status, loaded.error);
+      const hit = unlockGate.allow(account, loaded.post.topicId + "\0" + loaded.post.ts);
+      if (!hit.ok) {
+        res.setHeader("Retry-After", String(hit.retryAfter));
+        return sendJson(res, 429, "rate limit");
+      }
       const access = await canAccess({
         ctx: donationCtx(),
         account,
@@ -4557,6 +4621,8 @@ function mountMonetize(monetize, config, kick) {
     } catch (err) {
       if (err && err.code === 400) return sendJson(res, 400, "bad file");
       sendJson(res, 502, "unavailable");
+    } finally {
+      if (held) unlockGate.leave(account);
     }
   });
 }
