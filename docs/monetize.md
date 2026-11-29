@@ -47,7 +47,7 @@ The app wallet only receives the cut. `MONETIZE_APP_KEY` lives in Railway env. I
 
 The creator chooses the rule per post. Public is the default and adds no field, so a free post stays the current message.
 
-- Holders-only: `{type:"token", id:"0.0.Z", min:1}`. A fungible balance is Mirror `/accounts/{id}/tokens`. An NFT count is `/accounts/{id}/nfts`. No payment and no cut.
+- Holders-only: `{type:"token", id:"0.0.Z", min:1}`. Fungible `min` is whole tokens: Mirror `/accounts/{id}/tokens` balance is compared to `min * 10^decimals` from Mirror `/api/v1/tokens/{id}`. An NFT count is `/accounts/{id}/nfts`. No payment and no cut.
 - Paid: `{type:"paid", priceHbar:0.5}`.
 - Allowlist: `{type:"allow", accounts:["0.0.A", ...]}`, kept in the post. The whole message stays inside `HCS_MESSAGE_MAX_BYTES` (18 KB) in `hcschunks.js`.
 

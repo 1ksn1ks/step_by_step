@@ -126,6 +126,7 @@ test("holders pass or fail from token and nft mirror pages", async () => {
   const account = "0.0.100";
   const token = "0.0.9";
   const fungibleUrl = `${mirror}/api/v1/accounts/${account}/tokens?token.id=${token}&limit=1`;
+  const infoUrl = `${mirror}/api/v1/tokens/${token}`;
   const nftUrl = `${mirror}/api/v1/accounts/${account}/nfts?token.id=${token}&limit=100`;
   const nftNext = `${nftUrl}&page=2`;
   const pages = new Map();
@@ -138,8 +139,12 @@ test("holders pass or fail from token and nft mirror pages", async () => {
       return { ok: true, status: 200, json: pages.get(url) };
     },
   };
+  pages.set(infoUrl, { decimals: 0 });
   pages.set(fungibleUrl, { tokens: [{ token_id: token, balance: 2 }] });
   assert.equal((await checkHolders(ctx, { account, tokenId: token })).ok, true);
+  assert.equal(seen.filter((url) => url === infoUrl).length, 1);
+  assert.equal((await checkHolders(ctx, { account, tokenId: token })).ok, true);
+  assert.equal(seen.filter((url) => url === infoUrl).length, 1);
 
   pages.set(fungibleUrl, { tokens: [{ token_id: token, balance: 0 }] });
   pages.set(nftUrl, { nfts: [], links: { next: null } });
@@ -163,6 +168,30 @@ test("holders pass or fail from token and nft mirror pages", async () => {
   const fetched = seen.slice(before);
   assert.equal(fetched.includes(nftNext), true);
   assert.equal(fetched.includes(evil), false);
+
+  async function fungible(id, balance, min, decimals, nfts) {
+    const info = `${mirror}/api/v1/tokens/${id}`;
+    const held = `${mirror}/api/v1/accounts/${account}/tokens?token.id=${id}&limit=1`;
+    const nftsUrl = `${mirror}/api/v1/accounts/${account}/nfts?token.id=${id}&limit=100`;
+    if (!pages.has(info)) pages.set(info, { decimals });
+    pages.set(held, { tokens: [{ token_id: id, balance }] });
+    pages.set(nftsUrl, { nfts, links: { next: null } });
+    return checkHolders(ctx, { account, tokenId: id, min });
+  }
+  assert.equal((await fungible("0.0.8", "100000000", 1, 8, [])).ok, true);
+  assert.equal((await fungible("0.0.8", "99999999", 1, 8, [])).error, "not a holder");
+  assert.equal((await fungible("0.0.6", "2000000", 2, "6", [])).ok, true);
+  assert.equal((await fungible("0.0.6", "1999999", 2, "6", [])).error, "not a holder");
+
+  const miss = "0.0.7";
+  const missInfo = `${mirror}/api/v1/tokens/${miss}`;
+  const missHeld = `${mirror}/api/v1/accounts/${account}/tokens?token.id=${miss}&limit=1`;
+  pages.set(missHeld, { tokens: [{ token_id: miss, balance: 1 }] });
+  assert.equal((await checkHolders(ctx, { account, tokenId: miss, min: 1 })).error, "bad gate");
+  const missed = seen.filter((url) => url === missInfo).length;
+  pages.set(missInfo, { decimals: 0 });
+  assert.equal((await checkHolders(ctx, { account, tokenId: miss, min: 1 })).ok, true);
+  assert.equal(seen.filter((url) => url === missInfo).length, missed + 1);
 });
 
 test("the allowlist is exact and the post payer always passes", async () => {

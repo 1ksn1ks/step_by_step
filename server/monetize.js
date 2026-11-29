@@ -322,6 +322,16 @@ function nextMirrorUrl(mirror, link) {
   }
 }
 
+const tokenDecimals = new Map();
+
+function parseTokenDecimals(value) {
+  let n = null;
+  if (typeof value === "number" && Number.isInteger(value)) n = value;
+  else if (typeof value === "string" && /^\d{1,2}$/.test(value.trim())) n = Number(value.trim());
+  if (n == null || n < 0 || n > 18) return null;
+  return n;
+}
+
 export async function checkHolders(ctx, input) {
   const spec = input || {};
   const account = bareAccount(spec.account);
@@ -336,13 +346,24 @@ export async function checkHolders(ctx, input) {
   if (fungible.error) return fungible;
   if (!fungible.missing) {
     const rows = fungible.json && Array.isArray(fungible.json.tokens) ? fungible.json.tokens : [];
-    let balance = 0;
+    let balance = null;
     for (const row of rows) {
       if (!row || bareAccount(row.token_id) !== tokenId) continue;
-      balance = Number(row.balance) || 0;
+      balance = parseTiny(row.balance);
       break;
     }
-    if (balance >= min) return { ok: true };
+    if (balance != null && balance > 0n) {
+      let decimals = tokenDecimals.get(tokenId);
+      if (decimals == null) {
+        const info = await mirrorJson(ctx, `${mirror}/api/v1/tokens/${encodeURIComponent(tokenId)}`);
+        if (info.error) return info;
+        decimals = !info.missing && info.json ? parseTokenDecimals(info.json.decimals) : null;
+        if (decimals == null) return fail("bad gate");
+        tokenDecimals.set(tokenId, decimals);
+      }
+      const need = BigInt(min) * (10n ** BigInt(decimals));
+      if (balance >= need) return { ok: true };
+    }
   }
   let url = `${mirror}/api/v1/accounts/${encodeURIComponent(account)}/nfts?token.id=${encodeURIComponent(tokenId)}&limit=100`;
   const seen = new Set();
