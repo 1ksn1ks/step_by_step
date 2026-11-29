@@ -22,7 +22,8 @@ const sodium = _sodium;
 
 const HEX = /^[0-9a-fA-F]+$/;
 const HBAR_TINYBAR = 100_000_000n;
-const GATED_MIRROR_CAP = 25;
+const GATED_MIRROR_PAGE = 100;
+const GATED_MIRROR_SCAN = 1000;
 const GATED_MIME = new Set([
   "image/png",
   "image/jpeg",
@@ -646,10 +647,10 @@ export async function findGated(ctx, input) {
     }
   }
   if (hasMirror) {
-    let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${postTs}&order=asc&limit=${GATED_MIRROR_CAP}`;
+    let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${postTs}&order=asc&limit=${GATED_MIRROR_PAGE}`;
     const seen = new Set();
     let count = 0;
-    while (url && count < GATED_MIRROR_CAP && !seen.has(url)) {
+    while (url && count < GATED_MIRROR_SCAN && !seen.has(url)) {
       seen.add(url);
       const page = await mirrorJson(ctx, url);
       if (page.error) {
@@ -659,7 +660,7 @@ export async function findGated(ctx, input) {
       if (page.missing || !page.json) break;
       const list = Array.isArray(page.json.messages) ? page.json.messages : [];
       for (const row of list) {
-        if (count >= GATED_MIRROR_CAP) break;
+        if (count >= GATED_MIRROR_SCAN) break;
         count += 1;
         best = keepLatest(
           best,
@@ -673,7 +674,7 @@ export async function findGated(ctx, input) {
         );
       }
       const link = page.json.links && page.json.links.next;
-      url = count < GATED_MIRROR_CAP ? nextMirrorUrl(mirror, link) : "";
+      url = count < GATED_MIRROR_SCAN ? nextMirrorUrl(mirror, link) : "";
     }
   }
   if (!best) return fail("not found", 404);

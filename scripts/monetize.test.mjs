@@ -476,6 +476,33 @@ test("findGated follows a same-origin mirror page and keeps the latest", async (
   assert.equal(seen[1], `https://mirror.test${next}`);
 });
 
+test("findGated reads the gated message on the page after 100 others", async () => {
+  const next = "/api/v1/topics/0.0.555/messages?timestamp=gt:1700000001.000000009&order=asc&limit=100&page=2";
+  const noise = Array.from({ length: 100 }, (_, i) => mirrorMessage(`1700000002.${String(i).padStart(9, "0")}`, { note: i }));
+  const later = "1700000100.000000000";
+  const seen = [];
+  const found = await findGated({
+    db: topicDb([]),
+    mirror: "https://mirror.test",
+    fetchMirror: async (url) => {
+      seen.push(url);
+      if (seen.length === 1) {
+        return { ok: true, status: 200, json: { messages: noise, links: { next } } };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: { messages: [mirrorMessage(later, gatedBody({ url: LATER_URL, sha256: SHA2 }))] },
+      };
+    },
+  }, { topicId: TOPIC, postTs: POST_TS, payer: CREATOR, url: "https://evil.example/from-client" });
+  assert.equal(found.url, LATER_URL);
+  assert.equal(found.sha256, SHA2);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].includes("limit=100"), true);
+  assert.equal(seen[1], `https://mirror.test${next}`);
+});
+
 test("sealedObjectKey is only an extensionless markers name on our base", () => {
   assert.equal(sealedObjectKey(GOOD_URL, MEDIA), "markers/1791662016201-10cu37");
   assert.equal(sealedObjectKey("https://evil.example/markers/1791662016201-10cu37", MEDIA), "");

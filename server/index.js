@@ -4500,6 +4500,12 @@ function mountMonetize(monetize, config, kick) {
       const loaded = await loadGatedPost(req.query.topic, req.query.ts);
       if (loaded.error) return sendJson(res, loaded.status, loaded.error);
       if (loaded.gate.type !== "paid") return res.json({ ok: true, type: loaded.gate.type });
+      const gated = await findGated(donationCtx(), {
+        topicId: loaded.post.topicId,
+        postTs: loaded.post.ts,
+        payer: loaded.post.payer,
+      });
+      if (!gated || gated.error || !gated.url) return sendJson(res, 404, "not ready");
       const split = splitAmounts(loaded.gate.priceTiny, config.cut);
       if (!split) return sendJson(res, 400, "bad price");
       res.json({
