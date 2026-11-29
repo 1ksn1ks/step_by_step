@@ -51,11 +51,11 @@ The creator chooses the rule per post. Public is the default and adds no field, 
 - Paid: `{type:"paid", priceHbar:0.5}`.
 - Allowlist: `{type:"allow", accounts:["0.0.A", ...]}`, kept in the post. The whole message stays inside `HCS_MESSAGE_MAX_BYTES` (18 KB) in `hcschunks.js`.
 
-The phone encrypts after that post has a consensus timestamp, reusing `e2eemedia.js` (libsodium secretstream, 64 KB frames, final tag on the last frame). The ciphertext uses the existing sealed path: `Content-Type: application/octet-stream` and `X-Sealed: 1`, planned in `server/sealedupload.js` and accepted on `/api/upload` in `server/index.js` (about line 2612). R2 is a public bucket. Plaintext gated media never goes there.
+After the post has a consensus timestamp, the creator uploads the plaintext file, the same kinds and size caps as a normal upload. The server encrypts it with `encryptGated` and libsodium secretstream (`e2eemedia.js`). The key is `HMAC-SHA256(MONETIZE_KEY_SECRET, the normalized timestamp)`. A later route stores only the ciphertext on R2, as a sealed object with no extension (`server/sealedupload.js`). The plaintext passes through the server once, the same way `readUploadBody` in `server/index.js` (about line 2288) already buffers an upload. R2 is a public bucket. Plaintext gated media is not what gets stored.
 
-`image` and `coverimage` stay the blurred thumbnail. The gate rule is on the post. A second small topic message carries `gated` (`{url, sha256, header, size, mime}`). Older builds, `processallmessages.js`, and the server feed only ever see the blur. `marker_index` stores topic, cord, number, and created.
+`image` and `coverimage` stay the blurred thumbnail. The gate rule is on the post. A second small topic message carries `gated` (`{url, sha256, header, size, mime}`). Those fields are not a key. Older builds, `processallmessages.js`, and the server feed only ever see the blur. `marker_index` stores topic, cord, number, and created.
 
-The file key is `HMAC-SHA256(MONETIZE_KEY_SECRET, the normalized consensus timestamp)`. Nothing is stored per post. `decryptGated` checks the ciphertext sha256 and then decrypts. It returns plaintext bytes and does not return the key. The server can decrypt gated content: it holds the secret, the ciphertext is on the public bucket, and the header is in the topic message. A lost `MONETIZE_KEY_SECRET` means that content cannot be opened. A buyer who received the plaintext can save or share that file.
+No key leaves the server, including to the creator. `encryptGated` and `decryptGated` keep the key inside the module. The creator sees their own post for free because `canAccess` lets the post payer through, and a later route decrypts and sends the plaintext. Buyers, holders, and the allowlist get the plaintext the same way after their check. The server can decrypt all gated content. A lost `MONETIZE_KEY_SECRET` means that content cannot be opened. A buyer who received the plaintext can save or share that file.
 
 ## Bigger-video uploads later
 
@@ -95,9 +95,9 @@ He creates the app wallet and the cold wallet. Railway then gets every name belo
 One prompt at a time on this repo. Existing tests must still pass. Each step stays behind the flag.
 
 1. This doc.
-2. This module (`server/monetize.js`): split amounts, the mirror payment check, holders check, allowlist check, server-side decrypt, and the sweep helper. No routes, no SQLite unlock row, and no live transfer. Tests are `scripts/monetize.test.mjs` with a fake mirror.
-3. Grok Build, server: routes for quote, verify-and-unlock, and the holders and allowlist check, plus the live sweep. Auth is the existing upload challenge and HMAC session: `GET /api/upload/challenge` and `POST /api/upload/auth` in `server/index.js` (about lines 2506–2515), token in `server/uploadtoken.js`.
-4. Grok Build, client: encrypt in the browser after the post's consensus timestamp exists. Put `gate` on the post JSON in `rest.js` (marker submit about 1769–1805, polygon submit about 1933–2015). A second small message carries the gated url, hash, and header. Pass them through `processallmessages.js`.
+2. This module (`server/monetize.js`): split amounts, the mirror payment check, holders check, allowlist check, server-side encrypt and decrypt, and the sweep helper. No routes, no SQLite unlock row, and no live transfer. Tests are `scripts/monetize.test.mjs` with a fake mirror.
+3. Grok Build, server: routes for the gated seal-upload, quote, verify-and-unlock / decrypt-and-send, and the holders and allowlist check, plus the live sweep. Those routes use the wallet-signed upload token even when `REQUIRE_UPLOAD_AUTH` is off: `accountFromUploadToken`, `GET /api/upload/challenge`, and `POST /api/upload/auth` in `server/index.js` (about lines 2506–2515) and `server/uploadtoken.js`. Who paid for the post comes from `resolvePost` in `server/donations.js`.
+4. Grok Build, client: upload the plaintext after the post's consensus timestamp exists. Put `gate` on the post JSON in `rest.js` (marker submit about 1769–1805, polygon submit about 1933–2015). A second small message carries the gated url, hash, and header. Pass them through `processallmessages.js`.
 5. Grok Build, client: the buyer's split `TransferTransaction`, beside `sendHbarDonation` in `hedera.js`.
 6. Claude, UI: a per-post visibility picker, and a lock and blur in the popup, with Unlock. Visual only, no pixel sizes, behind the flag. Keep every existing element.
 7. Later: the paid bigger-video upload.

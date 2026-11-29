@@ -10,6 +10,7 @@ import {
   checkAllowlist,
   checkHolders,
   decryptGated,
+  encryptGated,
   isOwnSealedR2Url,
   maybeSweepToCold,
   monetizeConfig,
@@ -192,6 +193,51 @@ test("decryptGated opens a file sealed with the timestamp hmac and rejects a bad
   await assert.rejects(
     () => decryptGated({ ciphertext, headerB64: enc.header, postTs: shown, secret, expectedSha256: bad }),
     /decrypt/,
+  );
+});
+
+test("encryptGated roundtrips through decryptGated and does not return a key", async () => {
+  const secret = "x".repeat(32);
+  const shown = "1700000001.9";
+  const plain = new Uint8Array([1, 2, 3, 4, 5, 9]);
+  const sealed = await encryptGated({ plaintext: plain, postTs: shown, secret });
+  assert.deepEqual(Object.keys(sealed).sort(), ["ciphertext", "header", "sha256", "size"]);
+  assert.equal(sealed.size, plain.byteLength);
+  const out = await decryptGated({
+    ciphertext: sealed.ciphertext,
+    headerB64: sealed.header,
+    postTs: shown,
+    secret,
+    expectedSha256: sealed.sha256,
+  });
+  assert.deepEqual(out, plain);
+  await assert.rejects(
+    () => decryptGated({
+      ciphertext: sealed.ciphertext,
+      headerB64: sealed.header,
+      postTs: "1700000002.1",
+      secret,
+      expectedSha256: sealed.sha256,
+    }),
+    /decrypt/,
+  );
+  await assert.rejects(
+    () => decryptGated({
+      ciphertext: sealed.ciphertext,
+      headerB64: sealed.header,
+      postTs: shown,
+      secret: "y".repeat(32),
+      expectedSha256: sealed.sha256,
+    }),
+    /decrypt/,
+  );
+  await assert.rejects(
+    () => encryptGated({ plaintext: new Uint8Array(0), postTs: shown, secret }),
+    /encrypt/,
+  );
+  await assert.rejects(
+    () => encryptGated({ plaintext: plain, postTs: shown, secret, cap: plain.byteLength - 1 }),
+    /encrypt/,
   );
 });
 

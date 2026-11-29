@@ -1,7 +1,7 @@
 // Optional creator monetization. Off unless MONETIZE=1 and the other env
 // values parse. Nothing here mounts a route, opens a Hedera client, or
 // writes SQLite. The mirror transfer is the proof, looked up on every check.
-// The file key stays inside decryptGated.
+// The file key stays inside encryptGated and decryptGated.
 
 import crypto from "node:crypto";
 import { PrivateKey } from "@hashgraph/sdk";
@@ -13,7 +13,7 @@ import {
   transactionRow,
 } from "../donationmath.js";
 import { uploadSecretOk } from "./uploadtoken.js";
-import { SEALED_MAX, decryptStream } from "../e2eemedia.js";
+import { SEALED_MAX, decryptStream, encryptStream } from "../e2eemedia.js";
 import _sodium from "libsodium-wrappers-sumo";
 
 await _sodium.ready;
@@ -387,12 +387,44 @@ function hashOk(bytes, expected) {
   return got.length === exp.length && crypto.timingSafeEqual(got, exp);
 }
 
-function gatedKeyB64(secret, postTs) {
+function gatedKeyBytes(secret, postTs) {
   const ts = normalizeConsensusTs(postTs);
-  if (!ts || !uploadSecretOk(secret)) return "";
+  if (!ts || !uploadSecretOk(secret)) return null;
   const raw = crypto.createHmac("sha256", String(secret)).update(ts, "utf8").digest();
-  if (raw.length !== 32) return "";
-  return sodium.to_base64(new Uint8Array(raw));
+  if (raw.length !== 32) return null;
+  return new Uint8Array(raw);
+}
+
+function gatedKeyB64(secret, postTs) {
+  const raw = gatedKeyBytes(secret, postTs);
+  if (!raw) return "";
+  return sodium.to_base64(raw);
+}
+
+// Ciphertext only. The key is not returned and nothing is uploaded.
+export async function encryptGated({ plaintext, postTs, secret, cap = SEALED_MAX }) {
+  const bytes = plaintext instanceof Uint8Array ? plaintext : null;
+  const limit = Number(cap);
+  if (!bytes || bytes.byteLength < 1 || !Number.isFinite(limit) || limit < 0 || bytes.byteLength > limit) {
+    throw new Error("encrypt");
+  }
+  const key = gatedKeyBytes(secret, postTs);
+  if (!key) throw new Error("encrypt");
+  let ciphertext;
+  let header;
+  try {
+    const sealed = await encryptStream(bytes, key);
+    ciphertext = new Uint8Array(await sealed.blob.arrayBuffer());
+    header = sealed.header;
+  } catch {
+    throw new Error("encrypt");
+  }
+  return {
+    ciphertext,
+    header,
+    sha256: crypto.createHash("sha256").update(ciphertext).digest("hex"),
+    size: bytes.byteLength,
+  };
 }
 
 // Plaintext only. The key is not returned and nothing is fetched.
