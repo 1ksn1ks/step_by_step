@@ -599,12 +599,13 @@ test("loadPostBody returns the parsed post from sqlite or the mirror", async () 
     db: { prepare() { return { all() { return []; } }; } },
     mirror: "https://mirror.test",
     fetchMirror: async (url) => {
-      assert.equal(url, `https://mirror.test/api/v1/topics/${TOPIC}/messages/${POST_TS}`);
+      assert.equal(url, `https://mirror.test/api/v1/topics/messages/${POST_TS}`);
       return {
         ok: true,
         status: 200,
         json: {
           consensus_timestamp: POST_TS,
+          topic_id: TOPIC,
           payer_account_id: CREATOR,
           message: Buffer.from(JSON.stringify(polygon), "utf8").toString("base64"),
         },
@@ -612,6 +613,21 @@ test("loadPostBody returns the parsed post from sqlite or the mirror", async () 
     },
   }, TOPIC, POST_TS);
   assert.equal(remote.body.polygon.data.gate.accounts[0], "0.0.5");
+  const otherTopic = await loadPostBody({
+    db: { prepare() { return { all() { return []; } }; } },
+    mirror: "https://mirror.test",
+    fetchMirror: async () => ({
+      ok: true,
+      status: 200,
+      json: {
+        consensus_timestamp: POST_TS,
+        topic_id: "0.0.1",
+        payer_account_id: CREATOR,
+        message: Buffer.from(JSON.stringify(polygon), "utf8").toString("base64"),
+      },
+    }),
+  }, TOPIC, POST_TS);
+  assert.equal(otherTopic.error, "post not found");
   const missed = await loadPostBody({
     db: {
       prepare() {
@@ -628,6 +644,7 @@ test("loadPostBody returns the parsed post from sqlite or the mirror", async () 
       status: 200,
       json: {
         consensus_timestamp: POST_TS,
+        topic_id: TOPIC,
         payer_account_id: CREATOR,
         message: Buffer.from(JSON.stringify({ comment: "hi" }), "utf8").toString("base64"),
       },

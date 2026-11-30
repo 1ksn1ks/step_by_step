@@ -242,10 +242,11 @@ function localPostBody(db, topicId, ts) {
 }
 
 async function mirrorPostBody(ctx, topicId, ts) {
-  const json = await mirrorGet(ctx, `${ctx.mirror}/api/v1/topics/${topicId}/messages/${ts}`);
+  const json = await mirrorGet(ctx, `${ctx.mirror}/api/v1/topics/messages/${ts}`);
   if (!json) return null;
   const row = json.consensus_timestamp ? json : (json.messages && json.messages[0]);
   if (!row) return null;
+  if (bareAccount(row.topic_id) !== topicId) return null;
   const body = postObject(mirrorMessageBody(row));
   const payer = bareAccount(row.payer_account_id);
   const got = normalizeConsensusTs(row.consensus_timestamp);
