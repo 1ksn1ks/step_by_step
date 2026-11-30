@@ -21861,10 +21861,11 @@ html.feed-draw-open #map-draw-help-overlay {
    glass card like Stack, Domain and Create. A small grey label, the
    current value in a dashed read-only box, an outlined Load button, the
    fields, and the cyan button that sends. The key card shows while any
-   of its fields does; App icon, under it, always shows. */
+   of its fields does; App icon, under the key card, shows only while its
+   App icon ✅ is on. */
 #memo-column #memo-column-container > :is(#update-bio-from-memo, #topic-name-from-memo, #memo-from-memo, #fee-from-memo):not([style*="display: none"]):not([style*="display:none"]),
 #memo-column #memo-column-container > .memo-key-card:has(> :not([style*="display: none"]):not([style*="display:none"])),
-#memo-column #memo-column-container > #app-icon-field {
+#memo-column #memo-column-container > #app-icon-field:not([style*="display: none"]):not([style*="display:none"]) {
   display: flex !important;
   flex-direction: column;
   align-items: stretch;

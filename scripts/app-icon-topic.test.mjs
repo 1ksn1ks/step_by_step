@@ -38,7 +38,8 @@ function depthBetween(open, at) {
 }
 
 test("the card sits in Update topic right after the key card, its own section", () => {
-  const card = html.indexOf('<div class="cover-autoplay-field" id="app-icon-field">');
+  // Starts hidden, like the bio / name / memo / fee sections.
+  const card = html.indexOf('<div class="cover-autoplay-field" id="app-icon-field" style="display: none;">');
   const container = html.indexOf('<div id="memo-column-container">');
   const key = html.indexOf('<div class="memo-key-card">');
   const bio = html.indexOf('<div id="update-bio-from-memo"');
@@ -65,6 +66,51 @@ test("the card sits in Update topic right after the key card, its own section", 
   assert.match(block, />Profile picture<\/span>/);
   assert.match(block, />Upload image<\/button>/);
   assert.match(block, />Use profile picture<\/button>/);
+  // Its ✅ / ⛔ pair sits in the right toggle column, right after Set Password.
+  const col = html.lastIndexOf('<div class="memo-toggle-col">', key);
+  assert.ok(col > container);
+  const right = html.slice(col, html.indexOf("</div>", col));
+  assert.match(right, /<button id="hide-set-password-load"[^>]*>Set Password ⛔\n\s*<\/button>\n\s*<button id="show-app-icon-load" class="toolbar-column-settings-btns">App icon ✅\n\s*<\/button>\n\s*<button id="hide-app-icon-load" style="display: none;" class="toolbar-column-settings-btns">App icon ⛔\n\s*<\/button>\n\s*$/);
+  assert.equal(html.split('id="show-app-icon-load"').length - 1, 1);
+  assert.equal(html.split('id="hide-app-icon-load"').length - 1, 1);
+});
+
+// The body of `document.getElementById("id").addEventListener("click", ...)`.
+function listener(src, id) {
+  const at = src.indexOf(`document.getElementById("${id}").addEventListener("click", (event) => {`);
+  assert.ok(at >= 0, id);
+  const brace = src.indexOf("{", at);
+  let depth = 0;
+  for (let i = brace; i < src.length; i += 1) {
+    if (src[i] === "{") depth += 1;
+    else if (src[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return src.slice(brace, i + 1);
+    }
+  }
+  throw new Error(`no end for ${id}`);
+}
+
+test("App icon ✅ / ⛔ toggle the card like the other right-column rows", () => {
+  const logic = read("../cssLogic.js");
+  const show = listener(logic, "show-app-icon-load");
+  for (const id of ["hide-change-password-load", "hide-pin-key-load", "hide-set-password-load"]) {
+    assert.ok(show.includes(`clickShown("${id}");`), id);
+  }
+  assert.ok(show.includes("closeMemoSubPanels();"));
+  assert.ok(show.includes('document.getElementById("app-icon-field").style.display = "flex";'));
+  assert.ok(listener(logic, "hide-app-icon-load").includes('document.getElementById("app-icon-field").style.display = "none";'));
+  // Every other row closes it.
+  assert.ok(fn(logic, "closeMovedLoadPanels").includes('clickShown("hide-app-icon-load");'));
+  for (const id of ["show-pin-key-load", "show-change-password-load", "show-set-password-load"]) {
+    assert.ok(listener(logic, id).includes('clickShown("hide-app-icon-load");'), id);
+  }
+  // Opening Update topic starts with the card hidden and ✅ on.
+  const open = listener(logic, "Change_Memo");
+  const shown = open.slice(open.indexOf("showElements("), open.indexOf(");", open.indexOf("showElements(")));
+  const hidden = open.slice(open.indexOf("hideElements("), open.indexOf(");", open.indexOf("hideElements(")));
+  assert.ok(shown.includes('"show-app-icon-load"'));
+  assert.ok(hidden.includes('"hide-app-icon-load"') && hidden.includes('"app-icon-field"'));
 });
 
 test("the Update Topic help says what App icon is", () => {
@@ -304,8 +350,9 @@ test("uploads from Update topic mount their check inside Update topic", () => {
 test("the card wears Update topic's section glass and keeps its tile and buttons", () => {
   // The label rule now covers both pages.
   assert.match(css, /#utility-column-container label\.cover-autoplay-label,\n#memo-column-container label\.cover-autoplay-label \{/);
-  // One of the page's section cards (same glass, radius, gap and padding).
-  const at = css.indexOf("#memo-column #memo-column-container > #app-icon-field {\n  display: flex !important;");
+  // One of the page's section cards (same glass, radius, gap and padding),
+  // only while its inline display:none is off.
+  const at = css.indexOf('#memo-column #memo-column-container > #app-icon-field:not([style*="display: none"]):not([style*="display:none"]) {\n  display: flex !important;');
   const list = css.slice(css.lastIndexOf("}", at), at);
   assert.ok(at > 0, "joined the section card rule");
   assert.match(list, /#memo-column #memo-column-container > \.memo-key-card:has\(/);
@@ -318,6 +365,7 @@ test("the card wears Update topic's section glass and keeps its tile and buttons
   const endOwn = css.indexOf("#memo-column #memo-column-container :is(#update-bio-from-memo", startOwn);
   assert.ok(startOwn > 0 && endOwn > startOwn);
   const own = css.slice(startOwn, endOwn);
+  assert.ok(own.includes("#memo-column #memo-column-container > #app-icon-field {\n  --fu: inherit;"));
   assert.match(own, /--fu: inherit;/);
   assert.match(own, /--ui-label: inherit;/);
   assert.match(own, /--ui-small: inherit;/);

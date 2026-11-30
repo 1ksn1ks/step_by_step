@@ -659,7 +659,7 @@ export function CloseALL() {
     // Start with only the sub-buttons; each opens its own panel
     showElements(
       "show-update-bio-from-memo", "show-memo-from-memo", "show-fee-from-memo", "show-topic-name-from-memo",
-      "show-pin-key-load", "show-change-password-load", "show-set-password-load"
+      "show-pin-key-load", "show-change-password-load", "show-set-password-load", "show-app-icon-load"
     );
     hideElements(
       "hide-update-bio-from-memo", "update-bio-from-memo",
@@ -668,6 +668,7 @@ export function CloseALL() {
       "hide-topic-name-from-memo", "topic-name-from-memo",
       "hide-pin-key-load", "publickkey-load", "pin-publickkey-load",
       "hide-change-password-load", "hide-set-password-load",
+      "hide-app-icon-load", "app-icon-field",
       "encrypt-key-load", "encrypt-key-load-label",
       "change-key-load", "change-key-load-label",
       "change-password-load", "set-password-load"
@@ -1652,6 +1653,7 @@ function closeMovedLoadPanels() {
   clickShown("hide-pin-key-load");
   clickShown("hide-change-password-load");
   clickShown("hide-set-password-load");
+  clickShown("hide-app-icon-load");
 }
 
 function closeMemoSubPanels() {
@@ -2093,6 +2095,7 @@ document.getElementById("hide-topic-name-from-memo").addEventListener("click", (
   document.getElementById("show-change-password-load").addEventListener("click", (event) => {
     clickShown("hide-set-password-load");
     clickShown("hide-pin-key-load");
+    clickShown("hide-app-icon-load");
     closeMemoSubPanels();
     document.getElementById("hide-change-password-load").style.display = "block";
     document.getElementById("show-change-password-load").style.display = "none";
@@ -2114,6 +2117,7 @@ document.getElementById("hide-topic-name-from-memo").addEventListener("click", (
   document.getElementById("show-set-password-load").addEventListener("click", (event) => {
     clickShown("hide-change-password-load");
     clickShown("hide-pin-key-load");
+    clickShown("hide-app-icon-load");
     closeMemoSubPanels();
     document.getElementById("hide-set-password-load").style.display = "block";
     document.getElementById("show-set-password-load").style.display = "none";
@@ -2130,6 +2134,21 @@ document.getElementById("hide-topic-name-from-memo").addEventListener("click", (
     document.getElementById("change-key-load").style.display = "none";
     document.getElementById("change-key-load-label").style.display = "none";
     document.getElementById("set-password-load").style.display = "none";
+  });
+
+  document.getElementById("show-app-icon-load").addEventListener("click", (event) => {
+    clickShown("hide-change-password-load");
+    clickShown("hide-pin-key-load");
+    clickShown("hide-set-password-load");
+    closeMemoSubPanels();
+    document.getElementById("hide-app-icon-load").style.display = "block";
+    document.getElementById("show-app-icon-load").style.display = "none";
+    document.getElementById("app-icon-field").style.display = "flex";
+  });
+  document.getElementById("hide-app-icon-load").addEventListener("click", (event) => {
+    document.getElementById("hide-app-icon-load").style.display = "none";
+    document.getElementById("show-app-icon-load").style.display = "block";
+    document.getElementById("app-icon-field").style.display = "none";
   });
 
   document.getElementById("show-unlock-load").addEventListener("click", (event) => {
@@ -2172,6 +2191,7 @@ document.getElementById("hide-topic-name-from-memo").addEventListener("click", (
   document.getElementById("show-pin-key-load").addEventListener("click", (event) => {
     clickShown("hide-change-password-load");
     clickShown("hide-set-password-load");
+    clickShown("hide-app-icon-load");
     closeMemoSubPanels();
     document.getElementById("hide-pin-key-load").style.display = "block";
     document.getElementById("show-pin-key-load").style.display = "none";
