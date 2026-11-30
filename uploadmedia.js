@@ -1040,9 +1040,9 @@ export function fetchMonetizeAccess({ topicId, postTs } = {}) {
       if (json && json.ok === true) return { ok: true };
       throw new Error(UPLOAD_FAILED);
     }
-    if (res.status === 402) {
+    if (res.status === 402 || res.status === 403) {
       try { await res.arrayBuffer(); } catch { /* unused */ }
-      return { ok: false, status: 402 };
+      return { ok: false, status: res.status };
     }
     await throwMonetize(res);
   });

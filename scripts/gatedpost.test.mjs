@@ -612,4 +612,55 @@ test("unlock retries the same tx and access does not pay", async () => {
   assert.equal(pastPaid, 0);
   assert.equal(pastQuotes, 0);
   assert.equal(past.mime, "image/png");
+
+  let heldPaid = 0;
+  let heldQuotes = 0;
+  const held = await unlockGatedPost({
+    enabled: true,
+    account: BUYER,
+    topicId: "0.0.9",
+    postTs: "1700000007.000000000",
+    fetchAccess: async () => ({ ok: false, status: 403 }),
+    fetchQuote: async () => {
+      heldQuotes += 1;
+      return paidQuote();
+    },
+    postUnlock: async (body) => {
+      assert.equal(body.txId, undefined);
+      return { blob: new Blob(["held"]), mime: "image/png" };
+    },
+    sendTransfer: async () => {
+      heldPaid += 1;
+      return txId;
+    },
+  });
+  assert.equal(heldPaid, 0);
+  assert.equal(heldQuotes, 0);
+  assert.equal(held.mime, "image/png");
+
+  let deniedPaid = 0;
+  let deniedQuotes = 0;
+  await assert.rejects(() => unlockGatedPost({
+    enabled: true,
+    account: BUYER,
+    topicId: "0.0.9",
+    postTs: "1700000008.000000000",
+    fetchAccess: async () => ({ ok: false, status: 403 }),
+    fetchQuote: async () => {
+      deniedQuotes += 1;
+      return paidQuote();
+    },
+    postUnlock: async (body) => {
+      assert.equal(body.txId, undefined);
+      const err = new Error("not a holder");
+      err.status = 403;
+      throw err;
+    },
+    sendTransfer: async () => {
+      deniedPaid += 1;
+      return txId;
+    },
+  }), (err) => err.message === "not a holder");
+  assert.equal(deniedPaid, 0);
+  assert.equal(deniedQuotes, 0);
 });

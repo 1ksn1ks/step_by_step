@@ -54,7 +54,7 @@ export async function unlockGatedPost(args = {}) {
   if (access && access.ok) {
     return ports.postUnlock({ topicId: topic, postTs, anchor: args.anchor });
   }
-  if (!access || access.status !== 402) throw new Error("payment required");
+  if (!access || (access.status !== 402 && access.status !== 403)) throw new Error("payment required");
   const key = pendingKey(buyer, topic, postTs);
   const existing = pending.get(key);
   if (existing) {
@@ -66,11 +66,14 @@ export async function unlockGatedPost(args = {}) {
     }
   }
   // A past payment is already on the mirror. Ask once before quoting a new price.
+  // A 403 means paid is off. The old payment can still open the file. A miss
+  // stays that access error and does not start a transfer.
   try {
     return await ports.postUnlock({ topicId: topic, postTs, anchor: args.anchor });
   } catch (err) {
     const message = err && typeof err.message === "string" ? err.message : "";
-    if (message !== "payment required" && !(err && err.status === 402)) throw err;
+    const paymentRequired = message === "payment required" || (err && err.status === 402);
+    if (access.status !== 402 || !paymentRequired) throw err;
   }
   const quote = readPaidQuote(await ports.fetchQuote({ topicId: topic, postTs, anchor: args.anchor }), { postTs, buyer });
   if (!quote || quote.paid === false) throw new Error("bad quote");
