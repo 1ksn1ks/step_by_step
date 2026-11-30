@@ -297,7 +297,7 @@ test("a sealed markers url has to sit on the public base and have no extension",
   assert.equal(isOwnSealedR2Url(`${name}.gif`, base), false);
 });
 
-test("the sweep sends only the extra above 10 HBAR", async () => {
+test("the sweep sends everything above 1 HBAR when the balance is above 11 HBAR", async () => {
   const calls = [];
   const executeTransfer = async (move) => {
     calls.push(move);
@@ -306,14 +306,17 @@ test("the sweep sends only the extra above 10 HBAR", async () => {
   const above = await maybeSweepToCold({ ...args, balanceTiny: 1_500_000_000 });
   assert.equal(above.swept, true);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].tinybar, 500_000_000n);
+  assert.equal(calls[0].tinybar, 1_400_000_000n);
   assert.equal(calls[0].from, "0.0.10");
   assert.equal(calls[0].to, "0.0.11");
-  const at = await maybeSweepToCold({ ...args, balanceTiny: 1_000_000_000 });
-  const below = await maybeSweepToCold({ ...args, balanceTiny: 999_999_999 });
+  const at = await maybeSweepToCold({ ...args, balanceTiny: 1_100_000_000 });
   assert.equal(at.swept, false);
-  assert.equal(below.swept, false);
-  assert.equal(calls.length, 1);
+  const justOver = await maybeSweepToCold({ ...args, balanceTiny: 1_100_000_001 });
+  assert.equal(justOver.swept, true);
+  assert.equal(calls[1].tinybar, 1_000_000_001n);
+  const ten = await maybeSweepToCold({ ...args, balanceTiny: 1_000_000_000 });
+  assert.equal(ten.swept, false);
+  assert.equal(calls.length, 2);
 });
 
 test("the feature stays off until every env value parses", async () => {

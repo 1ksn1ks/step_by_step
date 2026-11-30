@@ -41,7 +41,7 @@ The module does not return a file key. After a check passes, `POST /api/monetize
 
 He creates two accounts. This repo never creates keys, accounts, or topics.
 
-The app wallet only receives the cut. `MONETIZE_APP_KEY` lives in Railway env. It is never logged and never committed. When Mirror Node shows that account above 10 HBAR, the surplus goes to the cold wallet in one transfer and 10 HBAR stays behind. That transfer costs about $0.0001. With the flag on and the env parsed, the server reads that Mirror balance every 10 minutes and again after a paid unlock. `maybeSweepToCold` sends only the surplus, and only to the cold account. The log is `monetize sweep ok`, `monetize sweep skipped`, or `monetize sweep failed`, plus the tinybar amount. The key is never logged. The cold wallet's key never touches the server. A stolen app key can take at most about 10 HBAR of the app's cut. Creators are already paid in the buyer's transaction.
+The app wallet only receives the cut. `MONETIZE_APP_KEY` lives in Railway env. It is never logged and never committed. When Mirror Node shows that account above 11 HBAR, everything above 1 HBAR goes to the cold wallet in one transfer and 1 HBAR stays behind. That transfer costs about $0.0001. With the flag on and the env parsed, the server reads that Mirror balance every 10 minutes and again after a paid unlock. `maybeSweepToCold` sends only the surplus, and only to the cold account. The log is `monetize sweep ok`, `monetize sweep skipped`, or `monetize sweep failed`, plus the tinybar amount. The key is never logged. The cold wallet's key never touches the server. A stolen app key can take at most about 11 HBAR of the app's cut. Creators are already paid in the buyer's transaction.
 
 ## Gated posts
 

@@ -33,8 +33,10 @@ const GATED_MIME = new Set([
   "video/mp4",
   "video/quicktime",
 ]);
-// Leave this much in the app wallet. The helper is not on a timer.
-export const SWEEP_KEEP_TINYBAR = 10n * HBAR_TINYBAR;
+// Sweep only above the trigger. Leave the keep amount in the app wallet.
+// The helper is not on a timer.
+export const SWEEP_TRIGGER_TINYBAR = 11n * HBAR_TINYBAR;
+export const SWEEP_KEEP_TINYBAR = 1n * HBAR_TINYBAR;
 
 // Same fee and staking-reward accounts as assessTransfer in donationmath.js.
 // Those helpers are not exported. This copy has to stay as strict.
@@ -749,7 +751,7 @@ export async function maybeSweepToCold({ balanceTiny, appAccount, coldAccount, e
   const balance = parseTiny(balanceTiny);
   const from = bareAccount(appAccount);
   const to = bareAccount(coldAccount);
-  if (balance == null || balance <= SWEEP_KEEP_TINYBAR || !from || !to || from === to) {
+  if (balance == null || balance <= SWEEP_TRIGGER_TINYBAR || !from || !to || from === to) {
     return { swept: false };
   }
   if (typeof executeTransfer !== "function") return fail("sweep");
