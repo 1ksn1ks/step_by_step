@@ -240,7 +240,11 @@ function updateLocalClusters(force = true) {
 }
 
 // Per-frame viewport path — see updateLocalClusters(force=false).
-const viewportLocalUpdate = () => updateLocalClusters(false);
+const viewportLocalUpdate = () => {
+  const shell = document.documentElement.classList;
+  if (shell.contains('is-draw-picking') && !shell.contains('is-pick-posts')) return;
+  updateLocalClusters(false);
+};
 
 // The topic layer re-rendered (new search, zoom/move, visibility toggle) —
 // re-check which live points duplicate it and re-render (signature-guarded).

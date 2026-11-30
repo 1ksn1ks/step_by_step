@@ -914,6 +914,8 @@ export function updateClusters(force = true) {
   // moveend re-render let the cluster state lag the zoom, which read as
   // markers sliding and jumping mid-zoom.
   const viewportTopicUpdate = () => {
+    const shell = document.documentElement.classList;
+    if (shell.contains("is-draw-picking") && !shell.contains("is-pick-posts")) return;
     try {
       updateClusters(false);
     } catch (err) {

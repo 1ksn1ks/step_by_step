@@ -272,8 +272,16 @@ const EYE_ICON = '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.8
 const EYE_OFF_ICON = '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>';
 
 // A polygon that loads during the pick stays out of the way too.
+// styledata also fires for the pick box and for tiles. Once a frame is enough.
+let pickStyleQueued = false;
 function onPickStyle() {
-  if (pick && !postsShown()) hidePostLayers();
+  if (!pick || postsShown()) return;
+  if (pickStyleQueued) return;
+  pickStyleQueued = true;
+  requestAnimationFrame(() => {
+    pickStyleQueued = false;
+    if (pick && !postsShown()) hidePostLayers();
+  });
 }
 
 function postsShown() {
@@ -282,12 +290,18 @@ function postsShown() {
 
 function hidePostLayers() {
   if (!hiddenPostLayers) hiddenPostLayers = new Map();
-  const style = map.getStyle && map.getStyle();
-  for (const layer of (style && style.layers) || []) {
-    if (!POST_LAYER.test(layer.id) || hiddenPostLayers.has(layer.id)) continue;
-    const before = map.getLayoutProperty(layer.id, 'visibility') || 'visible';
-    hiddenPostLayers.set(layer.id, before);
-    if (before !== 'none') map.setLayoutProperty(layer.id, 'visibility', 'none');
+  // Layer ids only. getStyle() would copy the whole style on every event.
+  let ids = [];
+  try {
+    if (map.getLayersOrder) ids = map.getLayersOrder();
+  } catch {
+    return;
+  }
+  for (const id of ids) {
+    if (!POST_LAYER.test(id) || hiddenPostLayers.has(id)) continue;
+    const before = map.getLayoutProperty(id, 'visibility') || 'visible';
+    hiddenPostLayers.set(id, before);
+    if (before !== 'none') map.setLayoutProperty(id, 'visibility', 'none');
   }
 }
 
@@ -443,6 +457,15 @@ const RECT_LINE = 'draw-pick-rect-line';
 let rectHover = null;
 let rectHoverQueued = false;
 
+function queuePickPaint() {
+  if (rectHoverQueued) return;
+  rectHoverQueued = true;
+  requestAnimationFrame(() => {
+    rectHoverQueued = false;
+    paintPickShape();
+  });
+}
+
 function rectData(a, b) {
   if (!a || !b) return { type: 'FeatureCollection', features: [] };
   const { tl, br } = orderCorners(a, b);
@@ -524,17 +547,19 @@ function makePointHandle(index, loc) {
   const handle = new maplibregl.Marker({ element: el, draggable: true, anchor: 'center' })
     .setLngLat([loc.lng, loc.lat])
     .addTo(map);
+  // Corners stay current on every move. The box paints once per frame.
   const follow = () => {
     if (!pick) return;
     const at = handle.getLngLat().wrap();
     pick.corners[index] = { lng: at.lng, lat: at.lat };
-    paintPickShape();
+    queuePickPaint();
   };
   handle.on('dragstart', () => el.classList.add('is-dragging'));
   handle.on('drag', follow);
   handle.on('dragend', () => {
     el.classList.remove('is-dragging');
     follow();
+    paintPickShape();
   });
   pick.handles[index] = handle;
   return handle;
@@ -559,12 +584,7 @@ function onPickHover(event) {
   const native = event.originalEvent;
   if (native && native.pointerType && native.pointerType !== 'mouse') return;
   rectHover = { lng: event.lngLat.wrap().lng, lat: event.lngLat.lat };
-  if (rectHoverQueued) return;
-  rectHoverQueued = true;
-  requestAnimationFrame(() => {
-    rectHoverQueued = false;
-    paintPickShape();
-  });
+  queuePickPaint();
 }
 
 function fillField(id, value) {

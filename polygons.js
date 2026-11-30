@@ -1340,6 +1340,7 @@ function pauseCoverForBlock(cov) {
 // too small to draw keeps its button hidden and is not projected per frame
 // (the pump pauses one that was playing).
 function trackCoverButtons() {
+  if (coversPutAway()) return;
   if (mediaCovers.size === 0 && coverPlaces.size === 0) return;
   const view = coverView();
   const now = performance.now();

@@ -114,10 +114,15 @@ function maskIds() {
 
 // One queryRenderedFeatures per frame. Moves that land in the same
 // frame share that query. The running frame consumes the latest one.
+function postsPutAway() {
+  const shell = document.documentElement.classList;
+  return shell.contains('is-draw-picking') && !shell.contains('is-pick-posts');
+}
+
 function resolvePick() {
   const event = latestEvent;
   latestEvent = null;
-  if (!mapRef || !event) return;
+  if (postsPutAway() || !mapRef || !event) return;
   pointer = event.point || null;
   const ids = maskIds();
   if (!ids.length || !pointer || !isPointerOnGlobe(pointer)) {
@@ -145,6 +150,7 @@ function resolvePick() {
 }
 
 function pick(event) {
+  if (postsPutAway()) return;
   latestEvent = event;
   if (running) return;
   if (pickScheduled) return;
