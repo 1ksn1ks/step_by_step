@@ -72,6 +72,26 @@ test("parsePostGate accepts token, paid, and allow", () => {
     type: "allow",
     accounts: ["0.0.1", "0.0.2"],
   });
+  const all = parsePostGate({
+    type: "any", id: "0.0.9", min: 2, accounts: ["0.0.1", "nope"], priceHbar: "1",
+  });
+  assert.equal(all.ok, true);
+  assert.equal(all.type, "any");
+  assert.equal(all.id, "0.0.9");
+  assert.equal(all.min, 2);
+  assert.deepEqual(all.accounts, ["0.0.1"]);
+  assert.equal(all.priceTiny, 100_000_000n);
+  const tokenAllow = parsePostGate({ type: "any", id: "0.0.8", accounts: ["0.0.4"] });
+  assert.equal(tokenAllow.min, 1);
+  assert.equal("priceTiny" in tokenAllow, false);
+  const paidAllow = parsePostGate({ type: "any", accounts: ["0.0.4"], priceHbar: "0.5" });
+  assert.equal(paidAllow.priceTiny, 50_000_000n);
+  assert.equal("id" in paidAllow, false);
+  assert.deepEqual(parsePostGate({
+    type: "token", id: "0.0.9", priceHbar: "5", accounts: ["0.0.1"],
+  }), { ok: true, type: "token", id: "0.0.9", min: 1 });
+  assert.equal(parsePostGate({ type: "any", id: "nope", priceHbar: "1" }).ok, false);
+  assert.equal(parsePostGate({ type: "any" }).ok, false);
 });
 
 test("gateForPost stays off the public JSON until a real gate is enabled", () => {
@@ -107,6 +127,31 @@ test("gateForPost stays off the public JSON until a real gate is enabled", () =>
   assert.deepEqual(gateForPost("marker", true), { type: "token", id: "0.0.9", min: 2 });
   setGatedDraft("marker", { gate: { type: "allow", accounts: ["0.0.4"] }, file });
   assert.deepEqual(gateForPost("marker", true), { type: "allow", accounts: ["0.0.4"] });
+  setGatedDraft("marker", {
+    gate: { type: "any", id: "0.0.9", min: 1, accounts: ["0.0.4"], priceHbar: "1" },
+    file,
+  });
+  assert.deepEqual(gateForPost("marker", true), {
+    type: "any", id: "0.0.9", min: 1, accounts: ["0.0.4"], priceHbar: "1",
+  });
+  setGatedDraft("marker", {
+    gate: { type: "any", id: "0.0.9", min: 2, priceHbar: "0.5" },
+    file,
+  });
+  assert.deepEqual(gateForPost("marker", true), {
+    type: "any", id: "0.0.9", min: 2, priceHbar: "0.5",
+  });
+  setGatedLock("marker", { type: "any", accounts: ["0.0.4"], priceHbar: "1" });
+  setGatedDraft("marker", {
+    gate: { type: "any", accounts: ["0.0.4"], priceHbar: "1" },
+    file,
+  });
+  assert.deepEqual(gatedSubmit("marker", true).gate, {
+    type: "any", accounts: ["0.0.4"], priceHbar: "1",
+  });
+  setGatedDraft("marker", { gate: { type: "token", id: "0.0.9", min: 1, priceHbar: "5" }, file });
+  assert.deepEqual(gateForPost("marker", true), { type: "token", id: "0.0.9", min: 1 });
+  assert.deepEqual(gatedSubmit("marker", true).gate, { type: "token", id: "0.0.9", min: 1 });
 
   clearGatedDraft("marker");
   setGatedDraft("marker", {

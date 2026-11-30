@@ -24,43 +24,59 @@ function fieldText(picker, name) {
   return el ? el.value.trim() : "";
 }
 
-// The raw gate as typed. gatedpost.js parses it at submit.
+function publicOn(picker) {
+  return picker.types.has("public");
+}
+
+// One rule keeps the old shape. Two or three write type "any".
 function rawGate(picker) {
-  if (picker.type === "token") return { type: "token", id: fieldText(picker, "id"), min: fieldText(picker, "min") };
-  if (picker.type === "paid") return { type: "paid", priceHbar: fieldText(picker, "price") };
-  if (picker.type === "allow") {
-    return { type: "allow", accounts: fieldText(picker, "accounts").split(/[\s,;]+/).filter(Boolean) };
+  if (publicOn(picker)) return null;
+  const token = picker.types.has("token");
+  const paid = picker.types.has("paid");
+  const allow = picker.types.has("allow");
+  const accounts = () => fieldText(picker, "accounts").split(/[\s,;]+/).filter(Boolean);
+  if (token && !paid && !allow) return { type: "token", id: fieldText(picker, "id"), min: fieldText(picker, "min") };
+  if (paid && !token && !allow) return { type: "paid", priceHbar: fieldText(picker, "price") };
+  if (allow && !token && !paid) return { type: "allow", accounts: accounts() };
+  const gate = { type: "any" };
+  if (token) {
+    gate.id = fieldText(picker, "id");
+    gate.min = fieldText(picker, "min");
   }
-  return null;
+  if (paid) gate.priceHbar = fieldText(picker, "price");
+  if (allow) gate.accounts = accounts();
+  return gate;
 }
 
 function render(picker) {
-  const { root, type, kind } = picker;
+  const { root, types, kind } = picker;
+  const pub = publicOn(picker);
   for (const btn of root.querySelectorAll("[data-gate-type]")) {
-    btn.setAttribute("aria-pressed", String(btn.dataset.gateType === type));
+    btn.setAttribute("aria-pressed", String(types.has(btn.dataset.gateType)));
   }
   for (const box of root.querySelectorAll("[data-gate-for]")) {
     const target = box.dataset.gateFor;
-    box.hidden = target === "file" ? type === "public" : target !== type;
+    box.hidden = target === "file" ? pub : !types.has(target);
   }
   const gate = rawGate(picker);
   const bad = !!gate && !parsePostGate(gate).ok;
   for (const field of root.querySelectorAll("[data-gate-field]")) {
-    const shown = field.closest("[data-gate-for]").dataset.gateFor === type;
+    const row = field.closest("[data-gate-for]");
+    const shown = !!(row && types.has(row.dataset.gateFor));
     if (shown && bad && field.value.trim()) field.setAttribute("aria-invalid", "true");
     else field.removeAttribute("aria-invalid");
   }
   const draft = readGatedDraft(kind);
   picker.fileBtn.textContent = draft && draft.file.name ? `🔒 ${draft.file.name}` : "🔒 Locked file";
   // Retry belongs to the Public state the failed attach left behind.
-  picker.retryRow.hidden = !(type === "public" && retries.has(kind));
+  picker.retryRow.hidden = !(pub && retries.has(kind));
   for (const el of root.querySelectorAll("button, textarea")) el.disabled = picker.busy;
 }
 
-// On any change: Public clears the lock (and its draft). Another type
-// stores the lock, and the draft's file follows the new gate.
+// Public clears the lock (and its draft). Any other set stores the lock,
+// and the draft's file follows the new gate.
 function apply(picker) {
-  if (picker.type === "public") {
+  if (publicOn(picker)) {
     setGatedLock(picker.kind, null);
     picker.placed = false;
   } else {
@@ -74,7 +90,7 @@ function apply(picker) {
 
 function resetPicker(picker) {
   retries.delete(picker.kind);
-  picker.type = "public";
+  picker.types = new Set(["public"]);
   for (const field of picker.root.querySelectorAll("[data-gate-field]")) {
     field.value = "";
     field.style.height = "";
@@ -88,7 +104,7 @@ function bindPicker(kind) {
   const picker = {
     kind,
     root,
-    type: "public",
+    types: new Set(["public"]),
     placed: false,
     busy: false,
     fileBtn: root.querySelector("[data-gate-file-btn]"),
@@ -100,8 +116,17 @@ function bindPicker(kind) {
   for (const btn of root.querySelectorAll("[data-gate-type]")) {
     btn.addEventListener("click", () => {
       if (picker.busy) return;
-      picker.type = btn.dataset.gateType;
-      if (picker.type === "public") retries.delete(kind);
+      const next = btn.dataset.gateType;
+      if (next === "public") {
+        picker.types = new Set(["public"]);
+      } else {
+        const types = new Set(picker.types);
+        types.delete("public");
+        if (types.has(next)) types.delete(next);
+        else types.add(next);
+        picker.types = types.size ? types : new Set(["public"]);
+      }
+      if (publicOn(picker)) retries.delete(kind);
       apply(picker);
     });
   }
@@ -112,7 +137,7 @@ function bindPicker(kind) {
   picker.fileInput.addEventListener("change", () => {
     const file = picker.fileInput.files && picker.fileInput.files[0];
     picker.fileInput.value = "";
-    if (!file || picker.type === "public" || picker.busy) return;
+    if (!file || publicOn(picker) || picker.busy) return;
     const gate = rawGate(picker);
     setGatedLock(kind, gate);
     setGatedDraft(kind, { gate, file });
@@ -164,7 +189,7 @@ export function keepGatedRetry(kind, stash, retry) {
   const picker = pickers.get(kind);
   if (!picker || typeof retry !== "function") return;
   retries.set(kind, { stash, retry });
-  picker.type = "public";
+  picker.types = new Set(["public"]);
   picker.placed = false;
   render(picker);
 }
@@ -188,11 +213,20 @@ function hbarText(tiny) {
   return `${value / HBAR_TINY}${frac ? `.${frac}` : ""} HBAR`;
 }
 
+function tokenPhrase(gate) {
+  return gate.min === 1 ? `Holders of ${gate.id}` : `Holders of ${gate.id}, min ${gate.min}`;
+}
+
 function gateLabel(gate) {
-  if (gate.type === "token") return gate.min === 1 ? `Holders of ${gate.id}` : `Holders of ${gate.id}, min ${gate.min}`;
+  if (gate.type === "token") return tokenPhrase(gate);
   if (gate.type === "paid") return hbarText(gate.priceTiny);
   if (gate.type === "allow") return "Allowlist";
-  return "";
+  if (gate.type !== "any") return "";
+  const parts = [];
+  if (gate.id) parts.push(tokenPhrase(gate));
+  if (gate.accounts) parts.push("Allowlist");
+  if (gate.priceTiny != null) parts.push(hbarText(gate.priceTiny));
+  return parts.join(" or ");
 }
 
 function span(className, text) {

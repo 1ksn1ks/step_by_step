@@ -220,6 +220,63 @@ test("the allowlist is exact and the post payer always passes", async () => {
   })).error, "unknown gate");
 });
 
+test("type any opens for a holder, the allowlist, or the payer", async () => {
+  const mirror = "https://mirror.test";
+  const token = "0.0.42";
+  const holder = "0.0.150";
+  const outsider = "0.0.77";
+  const pages = new Map();
+  const ctx = {
+    mirror,
+    fetchMirror: async (url) => pages.has(url)
+      ? { ok: true, status: 200, json: pages.get(url) }
+      : { ok: false, status: 404, json: null },
+  };
+  const held = (account) => `${mirror}/api/v1/accounts/${account}/tokens?token.id=${token}&limit=1`;
+  const nfts = (account) => `${mirror}/api/v1/accounts/${account}/nfts?token.id=${token}&limit=100`;
+  pages.set(held(holder), { tokens: [{ token_id: token, balance: 1 }] });
+  pages.set(`${mirror}/api/v1/tokens/${token}`, { decimals: 0 });
+  pages.set(held(outsider), { tokens: [{ token_id: token, balance: 0 }] });
+  pages.set(nfts(outsider), { nfts: [], links: { next: null } });
+  pages.set(held(BUYER), { tokens: [{ token_id: token, balance: 0 }] });
+  pages.set(nfts(BUYER), { nfts: [], links: { next: null } });
+  pages.set(held("0.0.5"), { tokens: [] });
+  pages.set(nfts("0.0.5"), { nfts: [], links: { next: null } });
+  const gate = {
+    type: "any",
+    id: token,
+    min: 1,
+    accounts: ["0.0.5"],
+    priceTiny: 100_000_000n,
+  };
+  assert.equal((await canAccess({ ctx, account: holder, postPayer: CREATOR, gate })).ok, true);
+  assert.equal((await canAccess({ ctx, account: "0.0.5", postPayer: CREATOR, gate })).ok, true);
+  assert.equal((await canAccess({ ctx, account: CREATOR, postPayer: CREATOR, gate })).ok, true);
+  const buyer = await canAccess({ ctx, account: BUYER, postPayer: CREATOR, gate });
+  assert.equal(buyer.error, "payment required");
+  assert.equal(buyer.status, 402);
+  const free = { type: "any", id: token, min: 1, accounts: ["0.0.5"] };
+  const denied = await canAccess({ ctx, account: outsider, postPayer: CREATOR, gate: free });
+  assert.equal(denied.error, "not a holder");
+  assert.equal(denied.status, 403);
+  const allowOnly = await canAccess({
+    ctx,
+    account: outsider,
+    postPayer: CREATOR,
+    gate: { type: "any", accounts: ["0.0.5"] },
+  });
+  assert.equal(allowOnly.error, "not allowed");
+  assert.equal(allowOnly.status, 403);
+  const down = await canAccess({
+    ctx: { mirror, fetchMirror: async () => ({ ok: false, status: 502, json: null }) },
+    account: outsider,
+    postPayer: CREATOR,
+    gate,
+  });
+  assert.equal(down.error, "mirror");
+  assert.equal(down.status, 502);
+});
+
 test("decryptGated opens a file sealed with the timestamp hmac and rejects a bad hash", async () => {
   const secret = "x".repeat(32);
   const shown = "1700000001.9";
@@ -398,6 +455,35 @@ test("parseGate accepts token, allow, and paid on marker or polygon", () => {
   ]) {
     assert.equal(parseGate(body).ok, false);
   }
+  const all = parseGate(markerGate({
+    type: "any", id: "0.0.9", min: 2, accounts: ["0.0.5", "nope", "0.0.6"], priceHbar: "1",
+  }));
+  assert.equal(all.ok, true);
+  assert.equal(all.type, "any");
+  assert.equal(all.id, "0.0.9");
+  assert.equal(all.min, 2);
+  assert.deepEqual(all.accounts, ["0.0.5", "0.0.6"]);
+  assert.equal(all.priceTiny, 100_000_000n);
+  const tokenPaid = parseGate(polygonGate({ type: "any", id: "0.0.8", priceHbar: "0.5" }));
+  assert.equal(tokenPaid.id, "0.0.8");
+  assert.equal(tokenPaid.min, 1);
+  assert.equal(tokenPaid.priceTiny, 50_000_000n);
+  assert.equal("accounts" in tokenPaid, false);
+  const allowPaid = parseGate(markerGate({ type: "any", accounts: ["0.0.4"], priceHbar: "0.00000001" }));
+  assert.deepEqual(allowPaid.accounts, ["0.0.4"]);
+  assert.equal(allowPaid.priceTiny, 1n);
+  assert.equal("id" in allowPaid, false);
+  const tokenAllow = parseGate(markerGate({ type: "any", id: "0.0.3", min: 1, accounts: ["0.0.4"] }));
+  assert.equal(tokenAllow.id, "0.0.3");
+  assert.deepEqual(tokenAllow.accounts, ["0.0.4"]);
+  assert.equal(tokenAllow.priceTiny, undefined);
+  assert.deepEqual(parseGate(markerGate({
+    type: "token", id: "0.0.9", min: 1, priceHbar: "5", accounts: ["0.0.1"],
+  })), { ok: true, type: "token", id: "0.0.9", min: 1 });
+  assert.equal(parseGate(markerGate({ type: "any", id: "nope", priceHbar: "1" })).ok, false);
+  assert.equal(parseGate(markerGate({ type: "any", id: "0.0.9", priceHbar: "nope" })).ok, false);
+  assert.equal(parseGate(markerGate({ type: "any" })).ok, false);
+  assert.equal(parseGate(markerGate({ type: "any", accounts: [] })).ok, false);
 });
 
 function localRow({ ts, payer = CREATOR, body }) {

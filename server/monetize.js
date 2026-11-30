@@ -411,6 +411,29 @@ export async function canAccess(input) {
   }
   if (type === "allow") return checkAllowlist({ account, accounts: gate.accounts });
   if (type === "paid") return fail("payment required", 402);
+  if (type === "any") return canAccessAny(spec, account);
+  return fail("unknown gate");
+}
+
+// Holders and the allowlist open free. A hard error stops the check.
+// Payment is asked only when a paid rule is on and no free rule matched.
+async function canAccessAny(spec, account) {
+  const gate = spec.gate;
+  let denial = null;
+  if (gate.id && gate.min != null) {
+    const held = await checkHolders(spec.ctx, { account, tokenId: gate.id, min: gate.min });
+    if (held.ok) return { ok: true };
+    if (held.error !== "not a holder") return held;
+    denial = held;
+  }
+  if (Array.isArray(gate.accounts) && gate.accounts.length) {
+    const allowed = checkAllowlist({ account, accounts: gate.accounts });
+    if (allowed.ok) return { ok: true };
+    if (allowed.error !== "not allowed") return allowed;
+    denial = denial || allowed;
+  }
+  if (gate.priceTiny != null) return fail("payment required", 402);
+  if (denial) return denial;
   return fail("unknown gate");
 }
 
@@ -572,7 +595,42 @@ export function parseGate(postBody) {
     if (!accounts.length) return { ok: false };
     return { ok: true, type, accounts };
   }
+  if (type === "any") return parseAnyGate(gate);
   return { ok: false };
+}
+
+function parseAnyGate(gate) {
+  const out = { ok: true, type: "any" };
+  let rules = 0;
+  const tokenOn = Object.prototype.hasOwnProperty.call(gate, "id")
+    || Object.prototype.hasOwnProperty.call(gate, "min");
+  if (tokenOn) {
+    const id = bareAccount(gate.id);
+    const min = parseMin(gate.min);
+    if (!id || min == null) return { ok: false };
+    out.id = id;
+    out.min = min;
+    rules += 1;
+  }
+  if (Object.prototype.hasOwnProperty.call(gate, "accounts")) {
+    const list = Array.isArray(gate.accounts) ? gate.accounts : [];
+    const accounts = [];
+    for (const entry of list) {
+      const id = bareAccount(entry);
+      if (id) accounts.push(id);
+    }
+    if (!accounts.length) return { ok: false };
+    out.accounts = accounts;
+    rules += 1;
+  }
+  if (Object.prototype.hasOwnProperty.call(gate, "priceHbar")) {
+    const priceTiny = priceHbarTiny(gate.priceHbar);
+    if (priceTiny == null) return { ok: false };
+    out.priceTiny = priceTiny;
+    rules += 1;
+  }
+  if (!rules) return { ok: false };
+  return out;
 }
 
 function tsAfter(later, earlier) {

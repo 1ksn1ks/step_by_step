@@ -196,7 +196,44 @@ export function parsePostGate(gate) {
     if (!accounts.length) return { ok: false };
     return { ok: true, type, accounts };
   }
+  if (type === "any") return parseAnyGate(gate);
   return { ok: false };
+}
+
+// Each present rule uses the exclusive helper. A bad one fails the gate.
+// A missing one is off. One valid rule is enough to parse.
+function parseAnyGate(gate) {
+  const out = { ok: true, type: "any" };
+  let rules = 0;
+  const tokenOn = Object.prototype.hasOwnProperty.call(gate, "id")
+    || Object.prototype.hasOwnProperty.call(gate, "min");
+  if (tokenOn) {
+    const id = bareAccount(gate.id);
+    const min = parseMin(gate.min);
+    if (!id || min == null) return { ok: false };
+    out.id = id;
+    out.min = min;
+    rules += 1;
+  }
+  if (Object.prototype.hasOwnProperty.call(gate, "accounts")) {
+    const list = Array.isArray(gate.accounts) ? gate.accounts : [];
+    const accounts = [];
+    for (const entry of list) {
+      const id = bareAccount(entry);
+      if (id) accounts.push(id);
+    }
+    if (!accounts.length) return { ok: false };
+    out.accounts = accounts;
+    rules += 1;
+  }
+  if (Object.prototype.hasOwnProperty.call(gate, "priceHbar")) {
+    const priceTiny = priceHbarTiny(gate.priceHbar);
+    if (priceTiny == null) return { ok: false };
+    out.priceTiny = priceTiny;
+    rules += 1;
+  }
+  if (!rules) return { ok: false };
+  return out;
 }
 
 export function setGatedDraft(kind, draft) {
@@ -234,6 +271,16 @@ export function gateForPost(kind, enabled = monetizeOn()) {
   if (parsed.type === "token") return { type: "token", id: parsed.id, min: parsed.min };
   if (parsed.type === "paid") return { type: "paid", priceHbar: draft.gate.priceHbar };
   if (parsed.type === "allow") return { type: "allow", accounts: parsed.accounts };
+  if (parsed.type === "any") {
+    const gate = { type: "any" };
+    if (parsed.id) {
+      gate.id = parsed.id;
+      gate.min = parsed.min;
+    }
+    if (parsed.accounts) gate.accounts = parsed.accounts;
+    if (parsed.priceTiny != null) gate.priceHbar = draft.gate.priceHbar;
+    return gate;
+  }
   return null;
 }
 

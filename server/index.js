@@ -4506,7 +4506,7 @@ function mountMonetize(monetize, config, kick) {
       if (!account) return;
       const loaded = await loadGatedPost(req.query.topic, req.query.ts);
       if (loaded.error) return sendJson(res, loaded.status, loaded.error);
-      if (loaded.gate.type !== "paid") return res.json({ ok: true, type: loaded.gate.type });
+      if (loaded.gate.priceTiny == null) return res.json({ ok: true, type: loaded.gate.type });
       const gated = await findGated(donationCtx(), {
         topicId: loaded.post.topicId,
         postTs: loaded.post.ts,
@@ -4584,7 +4584,7 @@ function mountMonetize(monetize, config, kick) {
         postPayer: loaded.post.payer,
         gate: loaded.gate,
       });
-      if (loaded.gate.type === "paid" && !access.ok) {
+      if (loaded.gate.priceTiny != null && !access.ok) {
         if (body.txId == null || body.txId === "") {
           return sendJson(res, access.status || 402, access.error || "payment required");
         }
