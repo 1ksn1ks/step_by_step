@@ -422,22 +422,22 @@ export async function canAccess(input) {
   return fail("unknown gate");
 }
 
-// Holders and the allowlist open free. A hard error stops the check.
+// The allowlist opens free before any mirror read. A hard error stops the check.
 // Payment is asked only when a paid rule is on and no free rule matched.
 async function canAccessAny(spec, account) {
   const gate = spec.gate;
   let denial = null;
+  if (Array.isArray(gate.accounts) && gate.accounts.length) {
+    const allowed = checkAllowlist({ account, accounts: gate.accounts });
+    if (allowed.ok) return { ok: true };
+    if (allowed.error !== "not allowed") return allowed;
+    denial = allowed;
+  }
   if (gate.id && gate.min != null) {
     const held = await checkHolders(spec.ctx, { account, tokenId: gate.id, min: gate.min });
     if (held.ok) return { ok: true };
     if (held.error !== "not a holder") return held;
     denial = held;
-  }
-  if (Array.isArray(gate.accounts) && gate.accounts.length) {
-    const allowed = checkAllowlist({ account, accounts: gate.accounts });
-    if (allowed.ok) return { ok: true };
-    if (allowed.error !== "not allowed") return allowed;
-    denial = denial || allowed;
   }
   if (gate.priceTiny != null) return fail("payment required", 402);
   if (denial) return denial;

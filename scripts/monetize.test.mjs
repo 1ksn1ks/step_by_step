@@ -280,6 +280,21 @@ test("type any opens for a holder, the allowlist, or the payer", async () => {
   });
   assert.equal(down.error, "mirror");
   assert.equal(down.status, 502);
+  let listedCalls = 0;
+  const listed = await canAccess({
+    ctx: {
+      mirror,
+      fetchMirror: async () => {
+        listedCalls += 1;
+        return { ok: false, status: 502, json: null };
+      },
+    },
+    account: "0.0.5",
+    postPayer: CREATOR,
+    gate,
+  });
+  assert.equal(listed.ok, true);
+  assert.equal(listedCalls, 0);
 });
 
 test("decryptGated opens a file sealed with the timestamp hmac and rejects a bad hash", async () => {
