@@ -52,6 +52,12 @@ The creator chooses the rule per post. Public is the default and adds no field, 
 - Allowlist: `{type:"allow", accounts:["0.0.A", ...]}`, kept in the post. The whole message stays inside `HCS_MESSAGE_MAX_BYTES` (18 KB) in `hcschunks.js`.
 - Combined: `{type:"any"}` with only the rules that are on, same field names (`id`, `min`, `accounts`, `priceHbar`). Those rules are OR. Holders and the allowlist open free. A quote and a payment are offered only when paid is present. Old `token`, `paid`, and `allow` posts stay exclusive: a sibling field is ignored. The post payer always opens. One selected rule still writes the old exclusive shape, never `any`.
 
+The original post stays as it was sent. The creator can change access later with `{gateUpdate:{post,gate}}` on the same topic. `post` is that post's normalized consensus timestamp. `gate` uses the same shapes, or `{type:"public"}` to open the file for everyone. `parseGate` still rejects `public` on the original post. A message counts only when it is from the post payer, its consensus time is after the post, and the gate parses. A bad update is ignored and does not clear the previous rule. The newest valid update wins. A post that never had a valid gate cannot gain one this way. A post with no update is checked exactly as before.
+
+`public` means everyone opens. The server still decrypts and sends the plaintext. Holders, paid, and allowlist on the current gate stay as they are.
+
+A payment whose memo is the post timestamp still opens the file when its amounts match the price in effect at the payment's consensus time: the original gate, or the newest update before that payment. The current cut is used for that older price. A later price change, or removing paid, does not drop someone who already paid. Switching to public opens the file for everyone.
+
 After the post has a consensus timestamp, the creator uploads the plaintext file, the same kinds and size caps as a normal upload. The client sends that plaintext to `POST /api/monetize/seal` only after Mirror has the post timestamp, and always with the signed upload token. It does not go through `/api/upload`, and the request does not use `x-account`. The server encrypts it with `encryptGated` and libsodium secretstream (`e2eemedia.js`). The key is `HMAC-SHA256(MONETIZE_KEY_SECRET, the normalized timestamp)`. `POST /api/monetize/seal` stores only the ciphertext on R2, as a sealed object with no extension (`server/sealedupload.js`). The plaintext passes through the server once, the same way `readUploadBody` in `server/index.js` (about line 2288) already buffers an upload. R2 is a public bucket. Plaintext gated media is not what gets stored.
 
 `image` and `coverimage` stay the blurred thumbnail. The gate rule is on the post. A second small topic message is `{gated:{post,url,sha256,header,size,mime}}`. `post` is the normalized consensus timestamp. Those fields are not a key. No key is in the browser. Unlock reads them from that topic message, not from the client. Older builds and the server feed only ever see the blur. `processallmessages.js` passes `gate` and `gated` on the popup record when the client flag is on, and still leaves `image` and `coverimage` as the blur. `marker_index` stores topic, cord, number, and created.
@@ -97,9 +103,9 @@ He creates the app wallet and the cold wallet. Railway then gets every name belo
 Mounted only when the flag is on, the monetize env parses, and `UPLOAD_TOKEN_SECRET` is set. Each route requires `x-upload-token` from `POST /api/upload/auth` (`accountFromUploadToken`). That signed token is required even when `REQUIRE_UPLOAD_AUTH` is off. These routes do not read `x-account`.
 
 - `POST /api/monetize/seal` — the post payer uploads plaintext. The response is `{ok, url, sha256, header, size, mime}`.
-- `GET /api/monetize/quote` — a paid gate returns the split. Holders and allowlist return the gate type and no price.
-- `GET /api/monetize/access` — holder, allowlist, or the post payer. A paid gate returns 402 until unlock.
-- `POST /api/monetize/unlock` — the check, then the plaintext bytes. Gated url, hash, header, size, and mime come from the topic message, not the client.
+- `GET /api/monetize/quote` — the current gate. A price returns the split and no `type` field. Holders, allowlist, and public return the gate type and no price.
+- `GET /api/monetize/access` — `canAccess` on the current gate. Holder, allowlist, public, or the post payer. A paid gate returns 402 until unlock.
+- `POST /api/monetize/unlock` — the current check, then the plaintext bytes. A past payment that matched the price then still opens the file. Gated url, hash, header, size, and mime come from the topic message, not the client.
 
 No route returns a key, and no route starts a sweep of its own except the paid unlock, which kicks the sweep without waiting for it.
 

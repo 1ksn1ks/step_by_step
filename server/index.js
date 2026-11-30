@@ -4350,11 +4350,13 @@ function createUnlockGate(max, perPost, windowMs) {
 function mountMonetize(monetize, config, kick) {
   const {
     parseGate,
-    findGated,
+    collectPostTail,
+    resolveGateTimeline,
     sealedObjectKey,
     canAccess,
     splitAmounts,
-    verifyPaidUnlock,
+    verifyHistoricalUnlock,
+    findHistoricalUnlock,
     encryptGated,
     decryptGated,
   } = monetize;
@@ -4381,13 +4383,26 @@ function mountMonetize(monetize, config, kick) {
     res.status(status || 400).json({ ok: false, error });
   }
   async function loadGatedPost(topic, ts) {
-    const post = await loadPostBody(donationCtx(), topic, ts);
+    const ctx = donationCtx();
+    const post = await loadPostBody(ctx, topic, ts);
     if (!post || post.error) {
       return { error: (post && post.error) || "bad donation", status: (post && post.status) || 400 };
     }
     const gate = parseGate(post.body);
     if (!gate.ok) return { error: "bad gate", status: 400 };
-    return { post, gate };
+    const tail = await collectPostTail(ctx, {
+      topicId: post.topicId,
+      postTs: post.ts,
+      payer: post.payer,
+    });
+    const resolved = resolveGateTimeline(gate, post.ts, tail.updates);
+    return {
+      post,
+      gate: resolved.gate,
+      timeline: resolved.timeline,
+      gated: tail.gated,
+      gatedError: tail.gated ? null : (tail.error || { error: "not found", status: 404 }),
+    };
   }
 
   app.post("/api/monetize/seal", async (req, res) => {
@@ -4507,11 +4522,7 @@ function mountMonetize(monetize, config, kick) {
       const loaded = await loadGatedPost(req.query.topic, req.query.ts);
       if (loaded.error) return sendJson(res, loaded.status, loaded.error);
       if (loaded.gate.priceTiny == null) return res.json({ ok: true, type: loaded.gate.type });
-      const gated = await findGated(donationCtx(), {
-        topicId: loaded.post.topicId,
-        postTs: loaded.post.ts,
-        payer: loaded.post.payer,
-      });
+      const gated = loaded.gated;
       if (!gated || gated.error || !gated.url) return sendJson(res, 404, "not ready");
       const split = splitAmounts(loaded.gate.priceTiny, config.cut);
       if (!split) return sendJson(res, 400, "bad price");
@@ -4584,30 +4595,36 @@ function mountMonetize(monetize, config, kick) {
         postPayer: loaded.post.payer,
         gate: loaded.gate,
       });
-      if (loaded.gate.priceTiny != null && !access.ok) {
-        if (body.txId == null || body.txId === "") {
-          return sendJson(res, access.status || 402, access.error || "payment required");
-        }
-        const paid = await verifyPaidUnlock(donationCtx(), {
-          txId: body.txId,
+      if (!access.ok) {
+        if (access.status === 502) return sendJson(res, 502, access.error || "mirror");
+        const paidInput = {
           buyer: account,
           postTs: loaded.post.ts,
           creator: loaded.post.payer,
           appAccount: config.appAccount,
-          priceTiny: loaded.gate.priceTiny,
           cut: config.cut,
-        });
-        if (paid.error) return sendJson(res, paid.status || 400, paid.error);
-        kick();
-      } else if (!access.ok) {
-        return sendJson(res, access.status || 400, access.error || "forbidden");
+          timeline: loaded.timeline,
+        };
+        if (body.txId != null && body.txId !== "") {
+          const paid = await verifyHistoricalUnlock(donationCtx(), { ...paidInput, txId: body.txId });
+          if (paid.error) return sendJson(res, paid.status || 400, paid.error);
+          kick();
+        } else {
+          const paid = await findHistoricalUnlock(donationCtx(), paidInput);
+          if (paid && paid.error) return sendJson(res, paid.status || 502, paid.error);
+          if (!paid || !paid.ok) {
+            if (loaded.gate.priceTiny != null) {
+              return sendJson(res, 402, access.error || "payment required");
+            }
+            return sendJson(res, access.status || 400, access.error || "forbidden");
+          }
+        }
       }
-      const gated = await findGated(donationCtx(), {
-        topicId: loaded.post.topicId,
-        postTs: loaded.post.ts,
-        payer: loaded.post.payer,
-      });
-      if (gated.error) return sendJson(res, gated.status || 404, gated.error);
+      const gated = loaded.gated;
+      if (!gated) {
+        const err = loaded.gatedError || { error: "not found", status: 404 };
+        return sendJson(res, err.status || 404, err.error || "not found");
+      }
       const objectKey = sealedObjectKey(gated.url, R2_PUBLIC_BASE);
       if (!objectKey) return sendJson(res, 404, "not found");
       if (!r2) return sendJson(res, 503, "R2 not configured — set R2_* in server/.env");

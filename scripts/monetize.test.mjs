@@ -8,17 +8,22 @@ import { encryptStream } from "../e2eemedia.js";
 import { loadPostBody } from "../server/donations.js";
 import {
   appBalanceTiny,
+  assessHistoricalUnlock,
   assessPaidUnlock,
   canAccess,
   checkAllowlist,
   checkHolders,
+  collectPostTail,
   decryptGated,
   encryptGated,
   findGated,
+  findGateUpdate,
   isOwnSealedR2Url,
   maybeSweepToCold,
   monetizeConfig,
   parseGate,
+  parseGateUpdate,
+  resolveGateTimeline,
   sealedObjectKey,
   splitAmounts,
   verifyPaidUnlock,
@@ -632,6 +637,167 @@ test("findGated reads the gated message on the page after 100 others", async () 
   assert.equal(seen.length, 2);
   assert.equal(seen[0].includes("limit=100"), true);
   assert.equal(seen[1], `https://mirror.test${next}`);
+});
+
+test("parseGateUpdate accepts public and the four gate shapes", () => {
+  assert.equal(parseGate(markerGate({ type: "public" })).ok, false);
+  assert.deepEqual(parseGateUpdate({ type: "public" }), { ok: true, type: "public" });
+  for (const gate of [
+    { type: "token", id: "0.0.9", min: 2 },
+    { type: "paid", priceHbar: "0.5" },
+    { type: "allow", accounts: ["0.0.5", "nope"] },
+    { type: "any", id: "0.0.8", min: 1, accounts: ["0.0.4"], priceHbar: "1" },
+  ]) {
+    const fromPost = parseGate(markerGate(gate));
+    const fromUpdate = parseGateUpdate(gate);
+    assert.equal(fromUpdate.ok, true);
+    assert.equal(fromUpdate.type, fromPost.type);
+    assert.equal(fromUpdate.priceTiny, fromPost.priceTiny);
+    assert.equal(fromUpdate.id, fromPost.id);
+    assert.equal(fromUpdate.min, fromPost.min);
+    assert.deepEqual(fromUpdate.accounts, fromPost.accounts);
+  }
+  assert.equal(parseGateUpdate({ type: "public", priceHbar: "1" }).priceTiny, undefined);
+  assert.equal(parseGateUpdate({ type: "nope" }).ok, false);
+});
+
+test("findGateUpdate keeps the newest valid rule from the post payer", async () => {
+  const original = parseGate(markerGate({ type: "paid", priceHbar: "0.5" }));
+  const rows = [
+    localRow({
+      ts: "1700000002.000000000",
+      body: { gateUpdate: { post: POST_TS, gate: { type: "paid", priceHbar: "1" } } },
+    }),
+    localRow({
+      ts: "1700000003.000000000",
+      body: { gateUpdate: { post: POST_TS, gate: { type: "token", id: "nope" } } },
+    }),
+    localRow({
+      ts: "1700000004.000000000",
+      body: { gateUpdate: { post: POST_TS, gate: { type: "public" } } },
+    }),
+    localRow({
+      ts: "1700000005.000000000",
+      payer: "0.0.999",
+      body: { gateUpdate: { post: POST_TS, gate: { type: "allow", accounts: ["0.0.4"] } } },
+    }),
+    localRow({
+      ts: "1700000006.000000000",
+      body: {
+        marker: { data: { t: "post" } },
+        gateUpdate: { post: POST_TS, gate: { type: "paid", priceHbar: "3" } },
+      },
+    }),
+  ];
+  const ctx = {
+    db: topicDb(rows),
+    mirror: "https://mirror.test",
+    fetchMirror: async () => ({ ok: true, status: 200, json: { messages: [] } }),
+  };
+  const found = await findGateUpdate(ctx, { topicId: TOPIC, postTs: POST_TS, payer: CREATOR });
+  assert.equal(found.gate.type, "public");
+  const tail = await collectPostTail(ctx, { topicId: TOPIC, postTs: POST_TS, payer: CREATOR });
+  const resolved = resolveGateTimeline(original, POST_TS, tail.updates);
+  assert.equal(resolved.gate.type, "public");
+  assert.equal(resolved.timeline[0].ts, POST_TS);
+  assert.equal(resolved.timeline[0].gate.type, "paid");
+  const early = resolveGateTimeline(original, POST_TS, [
+    { ts: "1700000001.000000001", gate: parseGateUpdate({ type: "public" }) },
+  ]);
+  assert.equal(early.gate.type, "paid");
+  assert.equal(early.timeline.length, 1);
+  const none = await findGateUpdate({
+    db: topicDb([]),
+    mirror: "https://mirror.test",
+    fetchMirror: async () => ({ ok: true, status: 200, json: { messages: [] } }),
+  }, { topicId: TOPIC, postTs: POST_TS, payer: CREATOR });
+  assert.equal(none, null);
+  assert.equal(resolveGateTimeline(original, POST_TS, []).gate, original);
+
+  const text = JSON.stringify({ gateUpdate: { post: POST_TS, gate: { type: "token", id: "0.0.8", min: 1 } } });
+  const bytes = Buffer.from(text);
+  const mid = Math.floor(bytes.length / 2);
+  const chunk = (number, ts, slice) => ({
+    consensus_timestamp: ts,
+    sequence_number: number,
+    payer_account_id: CREATOR,
+    topic_id: TOPIC,
+    message: Buffer.from(slice).toString("base64"),
+    chunk_info: {
+      initial_transaction_id: `${CREATOR}-1700000003-000000001`,
+      number,
+      total: 2,
+      nonce: 0,
+      scheduled: false,
+    },
+  });
+  const chunked = await findGateUpdate({
+    db: topicDb([]),
+    mirror: "https://mirror.test",
+    fetchMirror: async () => ({
+      ok: true,
+      status: 200,
+      json: {
+        messages: [
+          chunk(1, "1700000008.000000000", bytes.subarray(0, mid)),
+          chunk(2, "1700000008.000000001", bytes.subarray(mid)),
+        ],
+      },
+    }),
+  }, { topicId: TOPIC, postTs: POST_TS, payer: CREATOR });
+  assert.equal(chunked.gate.type, "token");
+  assert.equal(chunked.gate.id, "0.0.8");
+  assert.equal(chunked.ts, "1700000008.000000000");
+});
+
+test("a past payment matches the price that was in effect then", async () => {
+  const original = parseGate(markerGate({ type: "paid", priceHbar: "0.5" }));
+  const raised = parseGateUpdate({ type: "paid", priceHbar: "1" });
+  const holders = parseGateUpdate({ type: "token", id: "0.0.9", min: 1 });
+  const changed = resolveGateTimeline(original, POST_TS, [
+    { ts: "1700000200.000000000", gate: raised },
+  ]);
+  assert.equal(changed.gate.priceTiny, 100_000_000n);
+  const oldPay = transfer();
+  const spec = {
+    timeline: changed.timeline,
+    buyer: BUYER,
+    postTs: POST_TS,
+    creator: CREATOR,
+    appAccount: APP,
+    cut: CUT,
+  };
+  assert.equal(assessHistoricalUnlock(oldPay, spec).ok, true);
+  assert.notEqual(assessPaidUnlock(oldPay, input({ priceTiny: changed.gate.priceTiny })).ok, true);
+
+  const next = splitAmounts(100_000_000n, CUT);
+  const newPay = {
+    transaction_id: TX,
+    result: "SUCCESS",
+    name: "CRYPTOTRANSFER",
+    consensus_timestamp: "1700000300.000000000",
+    memo_base64: Buffer.from(POST_TS, "utf8").toString("base64"),
+    charged_tx_fee: FEE,
+    transfers: [
+      { account: BUYER, amount: -(next.priceTiny + FEE) },
+      { account: CREATOR, amount: next.creatorTiny },
+      { account: APP, amount: next.appTiny },
+      { account: "0.0.802", amount: FEE },
+    ],
+  };
+  assert.equal(assessHistoricalUnlock(newPay, spec).ok, true);
+  assert.notEqual(assessPaidUnlock(newPay, input()).ok, true);
+
+  const removed = resolveGateTimeline(original, POST_TS, [
+    { ts: "1700000200.000000000", gate: holders },
+  ]);
+  assert.equal(removed.gate.type, "token");
+  assert.equal(removed.gate.priceTiny, undefined);
+  assert.equal(assessHistoricalUnlock(oldPay, { ...spec, timeline: removed.timeline }).ok, true);
+  const opened = resolveGateTimeline(original, POST_TS, [
+    { ts: "1700000004.000000000", gate: parseGateUpdate({ type: "public" }) },
+  ]);
+  assert.deepEqual(await canAccess({ account: BUYER, postPayer: CREATOR, gate: opened.gate }), { ok: true });
 });
 
 test("sealedObjectKey is only an extensionless markers name on our base", () => {

@@ -65,6 +65,13 @@ export async function unlockGatedPost(args = {}) {
       throw err;
     }
   }
+  // A past payment is already on the mirror. Ask once before quoting a new price.
+  try {
+    return await ports.postUnlock({ topicId: topic, postTs, anchor: args.anchor });
+  } catch (err) {
+    const message = err && typeof err.message === "string" ? err.message : "";
+    if (message !== "payment required" && !(err && err.status === 402)) throw err;
+  }
   const quote = readPaidQuote(await ports.fetchQuote({ topicId: topic, postTs, anchor: args.anchor }), { postTs, buyer });
   if (!quote || quote.paid === false) throw new Error("bad quote");
   const txId = await ports.sendTransfer({

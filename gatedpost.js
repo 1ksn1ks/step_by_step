@@ -200,6 +200,43 @@ export function parsePostGate(gate) {
   return { ok: false };
 }
 
+// Same four shapes, plus public. Public is only valid on a follow-up.
+export function parseGateUpdate(gate) {
+  if (!gate || typeof gate !== "object" || Array.isArray(gate)) return { ok: false };
+  const type = String(gate.type == null ? "" : gate.type).trim().toLowerCase();
+  if (type === "public") return { ok: true, type: "public" };
+  return parsePostGate(gate);
+}
+
+function writtenGate(gate, parsed) {
+  if (parsed.type === "public") return { type: "public" };
+  if (parsed.type === "token") return { type: "token", id: parsed.id, min: parsed.min };
+  if (parsed.type === "paid") return { type: "paid", priceHbar: gate.priceHbar };
+  if (parsed.type === "allow") return { type: "allow", accounts: parsed.accounts };
+  if (parsed.type === "any") {
+    const out = { type: "any" };
+    if (parsed.id) {
+      out.id = parsed.id;
+      out.min = parsed.min;
+    }
+    if (parsed.accounts) out.accounts = parsed.accounts;
+    if (parsed.priceTiny != null) out.priceHbar = gate.priceHbar;
+    return out;
+  }
+  return null;
+}
+
+// Follow-up topic message. The post itself is not rewritten.
+export function gateUpdateMessage(postTs, gate) {
+  const post = normalizeConsensusTs(postTs);
+  if (!post) return null;
+  const parsed = parseGateUpdate(gate);
+  if (!parsed.ok) return null;
+  const written = writtenGate(gate, parsed);
+  if (!written) return null;
+  return { gateUpdate: { post, gate: written } };
+}
+
 // Each present rule uses the exclusive helper. A bad one fails the gate.
 // A missing one is off. One valid rule is enough to parse.
 function parseAnyGate(gate) {
@@ -317,6 +354,21 @@ export function readGatedMessage(parsed, messageTs, messagePayer) {
   return { post, url, sha256, header, size, mime, ts };
 }
 
+// A follow-up access rule. A gate that does not parse is not a match.
+export function readGateUpdate(parsed, messageTs, messagePayer) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  if (isPostBody(parsed)) return null;
+  const update = parsed.gateUpdate;
+  if (!update || typeof update !== "object" || Array.isArray(update)) return null;
+  const post = normalizeConsensusTs(update.post);
+  const ts = normalizeConsensusTs(messageTs);
+  const payer = bareAccount(messagePayer);
+  if (!post || !ts || !tsAfter(ts, post) || !payer) return null;
+  const gate = parseGateUpdate(update.gate);
+  if (!gate.ok) return null;
+  return { post, ts, payer, gate };
+}
+
 function messageView(message) {
   let data = message;
   if (typeof data === "string") {
@@ -332,6 +384,7 @@ function messageView(message) {
     && !Array.isArray(data.parsed)
     && !isPostBody(data)
     && !Object.prototype.hasOwnProperty.call(data, "gated")
+    && !Object.prototype.hasOwnProperty.call(data, "gateUpdate")
     && !Object.prototype.hasOwnProperty.call(data, "marker")
     && !Object.prototype.hasOwnProperty.call(data, "polygon");
   return {
@@ -364,6 +417,34 @@ export function indexGatedMessages(messages) {
     if (!postPayer || postPayer !== row.payer) continue;
     const prev = out.get(row.fields.post);
     if (!prev || tsAfter(row.fields.ts, prev.ts)) out.set(row.fields.post, row.fields);
+  }
+  return out;
+}
+
+// Newest valid gateUpdate per post. The payer has to be the post payer
+// already seen on a post in this same list. A bad update is skipped.
+export function indexGateUpdates(messages) {
+  const posts = new Map();
+  const rows = [];
+  for (const message of Array.isArray(messages) ? messages : []) {
+    const view = messageView(message);
+    if (!view) continue;
+    if (isPostBody(view.body)) {
+      const postTs = normalizeConsensusTs(view.ts);
+      const postPayer = bareAccount(view.payer);
+      if (postTs && postPayer && !posts.has(postTs)) posts.set(postTs, postPayer);
+      continue;
+    }
+    const fields = readGateUpdate(view.body, view.ts, view.payer);
+    if (!fields) continue;
+    rows.push(fields);
+  }
+  const out = new Map();
+  for (const row of rows) {
+    const postPayer = posts.get(row.post);
+    if (!postPayer || postPayer !== row.payer) continue;
+    const prev = out.get(row.post);
+    if (!prev || tsAfter(row.ts, prev.ts)) out.set(row.post, row);
   }
   return out;
 }

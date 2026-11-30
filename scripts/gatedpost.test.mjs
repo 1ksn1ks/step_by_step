@@ -4,11 +4,15 @@ import { HCS_CHUNK_SIZE, utf8ByteLength } from "../hcschunks.js";
 import {
   clearGatedDraft,
   gateForPost,
+  gateUpdateMessage,
+  indexGateUpdates,
   indexGatedMessages,
   monetizeOn,
   parseCut,
+  parseGateUpdate,
   parsePostGate,
   gatedSubmit,
+  readGateUpdate,
   readGatedDraft,
   readGatedLock,
   readGatedMessage,
@@ -275,6 +279,45 @@ test("indexGatedMessages keeps the latest matching file message", () => {
   assert.equal(readGatedMessage(messages[4], POST_TS, PAYER), null);
 });
 
+test("indexGateUpdates keeps the newest valid rule from the post payer", () => {
+  const earlier = "1700000003.000000000";
+  const latest = "1700000005.000000000";
+  const anyGate = { type: "any", id: "0.0.9", min: 2, accounts: ["0.0.4"], priceHbar: "0.5" };
+  const written = gateUpdateMessage(POST_TS, anyGate);
+  assert.deepEqual(written, { gateUpdate: { post: POST_TS, gate: anyGate } });
+  const opened = gateUpdateMessage(POST_TS, { type: "public" });
+  assert.deepEqual(opened.gateUpdate.gate, { type: "public" });
+  assert.equal(parsePostGate({ type: "public" }).ok, false);
+  assert.deepEqual(parseGateUpdate({ type: "public" }), { ok: true, type: "public" });
+  const round = readGateUpdate(written, latest, PAYER);
+  assert.equal(round.gate.type, "any");
+  assert.equal(round.gate.id, "0.0.9");
+  assert.equal(round.gate.min, 2);
+  assert.deepEqual(round.gate.accounts, ["0.0.4"]);
+  assert.equal(round.gate.priceTiny, 50_000_000n);
+  assert.equal(readGateUpdate(opened, latest, PAYER).gate.type, "public");
+
+  const post = {
+    marker: { data: { title: "t", image: ["a"], coverimage: ["b"], msg: "m", cord: "1,2" } },
+    payer: PAYER,
+    consensus_timestamp: POST_TS,
+  };
+  const messages = [
+    post,
+    { gateUpdate: { post: POST_TS, gate: { type: "paid", priceHbar: "1" } }, payer: PAYER, consensus_timestamp: earlier },
+    { gateUpdate: { post: POST_TS, gate: { type: "token", id: "nope" } }, payer: PAYER, consensus_timestamp: "1700000006.000000000" },
+    { gateUpdate: opened.gateUpdate, payer: PAYER, consensus_timestamp: latest },
+    { gateUpdate: { post: POST_TS, gate: { type: "allow", accounts: ["0.0.4"] } }, payer: OTHER, consensus_timestamp: "1700000007.000000000" },
+    { gateUpdate: { post: POST_TS, gate: { type: "paid", priceHbar: "9" } }, payer: PAYER, consensus_timestamp: POST_TS },
+    { parsed: { gateUpdate: { post: POST_TS, gate: anyGate } }, payer: PAYER, consensus_timestamp: "1700000004.000000000" },
+  ];
+  const index = indexGateUpdates(messages);
+  const row = index.get(POST_TS);
+  assert.equal(row.gate.type, "public");
+  assert.equal(row.payer, PAYER);
+  assert.equal(indexGateUpdates([post]).has(POST_TS), false);
+});
+
 test("waitPostConsensusTs uses the sequence row for one chunk", async () => {
   const body = JSON.stringify({
     marker: { data: { title: "t", image: ["a"], coverimage: ["b"], msg: "m", cord: "1,2" } },
@@ -475,6 +518,11 @@ test("unlock retries the same tx and access does not pay", async () => {
       return quote;
     },
     postUnlock: async (body) => {
+      if (body.txId == null || body.txId === "") {
+        const err = new Error("payment required");
+        err.status = 402;
+        throw err;
+      }
       const err = new Error("transaction not found");
       err.status = 404;
       assert.equal(body.txId, txId);
@@ -521,7 +569,12 @@ test("unlock retries the same tx and access does not pay", async () => {
     postTs: badTs,
     fetchAccess: async () => ({ ok: false, status: 402 }),
     fetchQuote: async () => paidQuote({ postTs: badTs, memo: badTs }),
-    postUnlock: async () => {
+    postUnlock: async (body) => {
+      if (body.txId == null || body.txId === "") {
+        const err = new Error("payment required");
+        err.status = 402;
+        throw err;
+      }
       const err = new Error("wrong memo");
       err.status = 400;
       throw err;
@@ -534,4 +587,29 @@ test("unlock retries the same tx and access does not pay", async () => {
   await assert.rejects(() => unlockGatedPost(bad), (err) => err.message === "wrong memo");
   await assert.rejects(() => unlockGatedPost(bad), (err) => err.message === "wrong memo");
   assert.equal(cleared, 2);
+
+  let pastPaid = 0;
+  let pastQuotes = 0;
+  const past = await unlockGatedPost({
+    enabled: true,
+    account: BUYER,
+    topicId: "0.0.9",
+    postTs: "1700000006.000000000",
+    fetchAccess: async () => ({ ok: false, status: 402 }),
+    fetchQuote: async () => {
+      pastQuotes += 1;
+      return paidQuote();
+    },
+    postUnlock: async (body) => {
+      assert.equal(body.txId, undefined);
+      return { blob: new Blob(["old"]), mime: "image/png" };
+    },
+    sendTransfer: async () => {
+      pastPaid += 1;
+      return txId;
+    },
+  });
+  assert.equal(pastPaid, 0);
+  assert.equal(pastQuotes, 0);
+  assert.equal(past.mime, "image/png");
 });

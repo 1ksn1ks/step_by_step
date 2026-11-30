@@ -15,6 +15,7 @@ import {
 } from "../donationmath.js";
 import { uploadSecretOk } from "./uploadtoken.js";
 import { SEALED_MAX, decryptStream, encryptStream } from "../e2eemedia.js";
+import { createChunkAssembler, ingestMirrorRows } from "../hcschunks.js";
 import _sodium from "libsodium-wrappers-sumo";
 
 await _sodium.ready;
@@ -24,6 +25,12 @@ const HEX = /^[0-9a-fA-F]+$/;
 const HBAR_TINYBAR = 100_000_000n;
 const GATED_MIRROR_PAGE = 100;
 const GATED_MIRROR_SCAN = 1000;
+const BUYER_TX_PAGE = 25;
+const BUYER_TX_PAGES = 4;
+const TAIL_TTL_MS = 20000;
+// Tests reuse one topic and post timestamp with different mirrors.
+// A shared cache would answer the second call with the first scan.
+const tailCache = new Map();
 const GATED_MIME = new Set([
   "image/png",
   "image/jpeg",
@@ -569,9 +576,7 @@ function gateSource(postBody) {
   return null;
 }
 
-// Missing, public, unknown, and malformed are not real gates.
-export function parseGate(postBody) {
-  const gate = gateSource(postBody);
+function parseGateShape(gate) {
   if (!gate || typeof gate !== "object" || Array.isArray(gate)) return { ok: false };
   const type = String(gate.type == null ? "" : gate.type).trim().toLowerCase();
   if (type === "token") {
@@ -597,6 +602,19 @@ export function parseGate(postBody) {
   }
   if (type === "any") return parseAnyGate(gate);
   return { ok: false };
+}
+
+// Missing, public, unknown, and malformed are not real gates.
+export function parseGate(postBody) {
+  return parseGateShape(gateSource(postBody));
+}
+
+// Same four shapes, plus public. Public is only valid on a follow-up.
+export function parseGateUpdate(gate) {
+  if (!gate || typeof gate !== "object" || Array.isArray(gate)) return { ok: false };
+  const type = String(gate.type == null ? "" : gate.type).trim().toLowerCase();
+  if (type === "public") return { ok: true, type: "public" };
+  return parseGateShape(gate);
 }
 
 function parseAnyGate(gate) {
@@ -660,15 +678,6 @@ function jsonValue(body) {
   return null;
 }
 
-function mirrorText(row) {
-  if (!row || row.message == null) return "";
-  try {
-    return Buffer.from(String(row.message), "base64").toString("utf8");
-  } catch {
-    return "";
-  }
-}
-
 function positiveSize(value) {
   const n = typeof value === "number" ? value : NaN;
   if (!Number.isSafeInteger(n) || n < 1) return 0;
@@ -698,36 +707,79 @@ function gatedFields(data, messageTs, messagePayer, postTs, postPayer) {
   return { post, url, sha256, header, size, mime, ts };
 }
 
+// A later access-rule message. A bad gate is not a match, so it cannot
+// clear an earlier valid one. The caller keeps the newest match.
+function gateUpdateFields(data, messageTs, messagePayer, postTs, postPayer) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  if (isPostBody(data)) return null;
+  const update = data.gateUpdate;
+  if (!update || typeof update !== "object" || Array.isArray(update)) return null;
+  const post = normalizeConsensusTs(update.post);
+  const ts = normalizeConsensusTs(messageTs);
+  const payer = bareAccount(messagePayer);
+  if (!post || post !== postTs || !ts || !tsAfter(ts, postTs)) return null;
+  if (!payer || payer !== postPayer) return null;
+  const gate = parseGateUpdate(update.gate);
+  if (!gate.ok) return null;
+  return { post, ts, payer, gate };
+}
+
 function keepLatest(best, next) {
   if (!next) return best;
   if (!best || tsAfter(next.ts, best.ts)) return next;
   return best;
 }
 
-// url, sha256, header, size, and mime come from the topic, never from input.
-export async function findGated(ctx, input) {
-  const spec = input || {};
-  const topic = bareAccount(spec.topicId);
-  const postTs = normalizeConsensusTs(spec.postTs);
-  const payer = bareAccount(spec.payer);
-  if (!topic || !postTs || !payer) return fail("bad post");
+function tailKey(topic, postTs) {
+  return topic + "\0" + postTs;
+}
+
+function readTailCache(topic, postTs) {
+  if (process.env.NODE_TEST_CONTEXT) return null;
+  const hit = tailCache.get(tailKey(topic, postTs));
+  if (!hit) return null;
+  if (Date.now() - hit.at > TAIL_TTL_MS) {
+    tailCache.delete(tailKey(topic, postTs));
+    return null;
+  }
+  return hit.messages;
+}
+
+function writeTailCache(topic, postTs, messages) {
+  if (process.env.NODE_TEST_CONTEXT) return;
+  const key = tailKey(topic, postTs);
+  tailCache.set(key, { at: Date.now(), messages });
+  while (tailCache.size > 200) {
+    const oldest = tailCache.keys().next().value;
+    tailCache.delete(oldest);
+  }
+}
+
+// One walk of the messages after the post. Local rows are already whole
+// JSON. Mirror rows go through the chunk assembler so a split update or
+// file message is not dropped. The file pick and the rule updates both
+// come from this list.
+async function scanAfterPost(ctx, topic, postTs) {
+  const cached = readTailCache(topic, postTs);
+  if (cached) return { messages: cached, mirrorError: null, unavailable: false };
   const hasDb = !!(ctx && ctx.db && typeof ctx.db.prepare === "function");
   const mirror = ctx && ctx.mirror;
   const hasMirror = !!(mirror && ctx && typeof ctx.fetchMirror === "function");
-  if (!hasDb && !hasMirror) return fail("mirror", 502);
-  let best = null;
+  if (!hasDb && !hasMirror) return { messages: [], mirrorError: fail("mirror", 502), unavailable: true };
+  const messages = [];
   if (hasDb) {
     const rows = ctx.db.prepare(
       "SELECT payer, body, ts FROM messages WHERE topic_id = ? AND ts > ?"
     ).all(topic, postTs);
     for (const row of Array.isArray(rows) ? rows : []) {
-      best = keepLatest(
-        best,
-        gatedFields(jsonValue(row && row.body), row && row.ts, row && row.payer, postTs, payer)
-      );
+      const data = jsonValue(row && row.body);
+      if (!data) continue;
+      messages.push({ data, ts: row.ts, payer: row.payer });
     }
   }
+  let mirrorError = null;
   if (hasMirror) {
+    const assembler = createChunkAssembler();
     let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${postTs}&order=asc&limit=${GATED_MIRROR_PAGE}`;
     const seen = new Set();
     let count = 0;
@@ -735,38 +787,168 @@ export async function findGated(ctx, input) {
       seen.add(url);
       const page = await mirrorJson(ctx, url);
       if (page.error) {
-        if (!best) return page;
+        mirrorError = page;
         break;
       }
       if (page.missing || !page.json) break;
       const list = Array.isArray(page.json.messages) ? page.json.messages : [];
+      const take = [];
       for (const row of list) {
         if (count >= GATED_MIRROR_SCAN) break;
         count += 1;
-        best = keepLatest(
-          best,
-          gatedFields(
-            jsonValue(mirrorText(row)),
-            row && row.consensus_timestamp,
-            row && row.payer_account_id,
-            postTs,
-            payer
-          )
-        );
+        take.push(row);
+      }
+      for (const item of ingestMirrorRows(assembler, topic, take)) {
+        if (!item || !item.parsed || typeof item.parsed !== "object") continue;
+        messages.push({
+          data: item.parsed,
+          ts: item.consensus_timestamp,
+          payer: item.payer,
+        });
       }
       const link = page.json.links && page.json.links.next;
       url = count < GATED_MIRROR_SCAN ? nextMirrorUrl(mirror, link) : "";
     }
   }
-  if (!best) return fail("not found", 404);
+  if (!mirrorError) writeTailCache(topic, postTs, messages);
+  return { messages, mirrorError, unavailable: false };
+}
+
+function sortByTs(rows) {
+  return rows.sort((a, b) => {
+    if (tsAfter(a.ts, b.ts)) return 1;
+    if (tsAfter(b.ts, a.ts)) return -1;
+    return 0;
+  });
+}
+
+export async function collectPostTail(ctx, input) {
+  const spec = input || {};
+  const topic = bareAccount(spec.topicId);
+  const postTs = normalizeConsensusTs(spec.postTs);
+  const payer = bareAccount(spec.payer);
+  if (!topic || !postTs || !payer) return { updates: [], gated: null, error: fail("bad post") };
+  const scan = await scanAfterPost(ctx, topic, postTs);
+  if (scan.unavailable) return { updates: [], gated: null, error: scan.mirrorError };
+  let gated = null;
+  const updates = [];
+  for (const row of scan.messages) {
+    gated = keepLatest(gated, gatedFields(row.data, row.ts, row.payer, postTs, payer));
+    const update = gateUpdateFields(row.data, row.ts, row.payer, postTs, payer);
+    if (update) updates.push(update);
+  }
+  sortByTs(updates);
+  const picked = gated
+    ? {
+      post: gated.post,
+      url: gated.url,
+      sha256: gated.sha256,
+      header: gated.header,
+      size: gated.size,
+      mime: gated.mime,
+    }
+    : null;
   return {
-    post: best.post,
-    url: best.url,
-    sha256: best.sha256,
-    header: best.header,
-    size: best.size,
-    mime: best.mime,
+    updates,
+    gated: picked,
+    error: !picked && scan.mirrorError ? scan.mirrorError : null,
   };
+}
+
+// url, sha256, header, size, and mime come from the topic, never from input.
+export async function findGated(ctx, input) {
+  const tail = await collectPostTail(ctx, input);
+  if (tail.gated) return tail.gated;
+  if (tail.error) return tail.error;
+  return fail("not found", 404);
+}
+
+// Newest valid gateUpdate from the post payer, or null when there is none.
+export async function findGateUpdate(ctx, input) {
+  const tail = await collectPostTail(ctx, input);
+  if (tail.updates.length) return tail.updates[tail.updates.length - 1];
+  if (tail.error) return tail.error;
+  return null;
+}
+
+// timeline[0] is the original post. Each later step is a valid update.
+export function resolveGateTimeline(original, postTs, updates) {
+  const start = normalizeConsensusTs(postTs);
+  const timeline = [{ ts: start, gate: original }];
+  let current = original;
+  for (const row of sortByTs(Array.isArray(updates) ? updates.slice() : [])) {
+    if (!row || !row.gate || !row.gate.ok) continue;
+    const ts = normalizeConsensusTs(row.ts);
+    if (!ts || !start || !tsAfter(ts, start)) continue;
+    timeline.push({ ts, gate: row.gate });
+    current = row.gate;
+  }
+  return { gate: current, timeline };
+}
+
+function gateBefore(timeline, paymentTs) {
+  const when = normalizeConsensusTs(paymentTs);
+  if (!when || !Array.isArray(timeline)) return null;
+  let chosen = null;
+  for (const step of timeline) {
+    if (!step || !step.gate) continue;
+    const ts = normalizeConsensusTs(step.ts);
+    if (!ts || !tsAfter(when, ts)) continue;
+    if (!chosen || tsAfter(ts, chosen.ts)) chosen = { ts, gate: step.gate };
+  }
+  return chosen ? chosen.gate : null;
+}
+
+// The price is the one in effect at the transfer's consensus time.
+export function assessHistoricalUnlock(tx, input) {
+  const spec = input || {};
+  const paymentTs = normalizeConsensusTs(tx && tx.consensus_timestamp);
+  if (!paymentTs) return fail("failed");
+  const gate = gateBefore(spec.timeline, paymentTs);
+  if (!gate || gate.priceTiny == null) return fail("wrong amount");
+  return assessPaidUnlock(tx, {
+    buyer: spec.buyer,
+    postTs: spec.postTs,
+    creator: spec.creator,
+    appAccount: spec.appAccount,
+    cut: spec.cut,
+    priceTiny: gate.priceTiny,
+  });
+}
+
+export async function verifyHistoricalUnlock(ctx, input) {
+  const fetched = await fetchTransaction(ctx, input && input.txId);
+  if (fetched.error) return fetched;
+  return assessHistoricalUnlock(fetched.tx, input);
+}
+
+// Successful crypto transfers after the post. The first memo and then-price
+// match opens the file, so a later view does not ask for the price again.
+export async function findHistoricalUnlock(ctx, input) {
+  const spec = input || {};
+  const buyer = bareAccount(spec.buyer);
+  const postTs = normalizeConsensusTs(spec.postTs);
+  const mirror = ctx && ctx.mirror;
+  if (!buyer || !postTs) return fail("bad post");
+  if (!mirror || !ctx || typeof ctx.fetchMirror !== "function") return fail("mirror", 502);
+  let url = `${mirror}/api/v1/transactions?account.id=${encodeURIComponent(buyer)}&transactiontype=cryptotransfer&timestamp=gt:${postTs}&order=asc&limit=${BUYER_TX_PAGE}`;
+  const seen = new Set();
+  for (let page = 0; url && page < BUYER_TX_PAGES && !seen.has(url); page += 1) {
+    seen.add(url);
+    const body = await mirrorJson(ctx, url);
+    if (body.error) return body;
+    if (body.missing || !body.json) return null;
+    const list = Array.isArray(body.json.transactions) ? body.json.transactions : [];
+    for (const tx of list) {
+      const memo = normalizeConsensusTs(decodeMemo(tx && tx.memo_base64));
+      if (memo !== postTs) continue;
+      const paid = assessHistoricalUnlock(tx, spec);
+      if (paid.ok) return paid;
+    }
+    const link = body.json.links && body.json.links.next;
+    url = nextMirrorUrl(mirror, link);
+  }
+  return null;
 }
 
 export function sealedObjectKey(url, base) {

@@ -3,14 +3,18 @@
 // live map popup. The locked File lives only in gatedpost.js (the draft).
 // No key, no price math for a payment: Unlock is unlockGatedPost.
 
+import { bareAccount } from "./donationmath.js";
 import {
+  gateUpdateMessage,
   monetizeOn,
+  parseGateUpdate,
   parsePostGate,
   readGatedDraft,
   readGatedLock,
   setGatedDraft,
   setGatedLock,
 } from "./gatedpost.js";
+import { HCS_MESSAGE_MAX_BYTES, HCS_TOO_LONG, utf8ByteLength } from "./hcschunks.js";
 import { mountMediaBackdrop } from "./mediaframe.js";
 import { toast } from "./toast.js";
 
@@ -29,23 +33,28 @@ function publicOn(picker) {
 }
 
 // One rule keeps the old shape. Two or three write type "any".
-function rawGate(picker) {
-  if (publicOn(picker)) return null;
-  const token = picker.types.has("token");
-  const paid = picker.types.has("paid");
-  const allow = picker.types.has("allow");
-  const accounts = () => fieldText(picker, "accounts").split(/[\s,;]+/).filter(Boolean);
-  if (token && !paid && !allow) return { type: "token", id: fieldText(picker, "id"), min: fieldText(picker, "min") };
-  if (paid && !token && !allow) return { type: "paid", priceHbar: fieldText(picker, "price") };
+// Public returns null here. A follow-up uses { type: "public" } instead.
+function fieldsToGate(types, read) {
+  if (types.has("public")) return null;
+  const token = types.has("token");
+  const paid = types.has("paid");
+  const allow = types.has("allow");
+  const accounts = () => read("accounts").split(/[\s,;]+/).filter(Boolean);
+  if (token && !paid && !allow) return { type: "token", id: read("id"), min: read("min") };
+  if (paid && !token && !allow) return { type: "paid", priceHbar: read("price") };
   if (allow && !token && !paid) return { type: "allow", accounts: accounts() };
   const gate = { type: "any" };
   if (token) {
-    gate.id = fieldText(picker, "id");
-    gate.min = fieldText(picker, "min");
+    gate.id = read("id");
+    gate.min = read("min");
   }
-  if (paid) gate.priceHbar = fieldText(picker, "price");
+  if (paid) gate.priceHbar = read("price");
   if (allow) gate.accounts = accounts();
   return gate;
+}
+
+function rawGate(picker) {
+  return fieldsToGate(picker.types, (name) => fieldText(picker, name));
 }
 
 function render(picker) {
@@ -217,7 +226,13 @@ function tokenPhrase(gate) {
   return gate.min === 1 ? `Holders of ${gate.id}` : `Holders of ${gate.id}, min ${gate.min}`;
 }
 
+function hbarField(tiny) {
+  const text = hbarText(tiny);
+  return text.endsWith(" HBAR") ? text.slice(0, -5) : text;
+}
+
 function gateLabel(gate) {
+  if (gate.type === "public") return "Public";
   if (gate.type === "token") return tokenPhrase(gate);
   if (gate.type === "paid") return hbarText(gate.priceTiny);
   if (gate.type === "allow") return "Allowlist";
@@ -268,6 +283,213 @@ function showUnlocked(row, blob, mime) {
   row.dataset.open = "1";
 }
 
+// The follow-up is one topic message. Chunking and /api/submit stay in sendMessage.
+export async function submitGateUpdate({ topicId, postTs, payer, gate }) {
+  const web3 = await import("./web3.js");
+  const account = bareAccount(web3.connectedAccount);
+  const creator = bareAccount(payer);
+  if (!account || !creator || account !== creator) {
+    throw new Error("Only the post creator can change access");
+  }
+  const message = gateUpdateMessage(postTs, gate);
+  if (!message) throw new Error("Check the access fields");
+  const text = JSON.stringify(message);
+  if (utf8ByteLength(text) > HCS_MESSAGE_MAX_BYTES) {
+    toast.error(HCS_TOO_LONG);
+    throw new Error(HCS_TOO_LONG);
+  }
+  const backend = await import("./msgbackend.js");
+  return backend.sendMessage(topicId, text);
+}
+
+function editorField(name, label, mode) {
+  const box = document.createElement("div");
+  box.dataset.gateFor = name === "id" || name === "min" ? "token" : name === "price" ? "paid" : "allow";
+  const input = document.createElement("textarea");
+  input.rows = 1;
+  input.dataset.gateField = name;
+  input.setAttribute("aria-label", label);
+  if (mode) input.inputMode = mode;
+  box.appendChild(input);
+  return box;
+}
+
+function mountGateEditor(row, data, labelEl) {
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "gated-edit-btn";
+  edit.textContent = "Edit access";
+  edit.hidden = true;
+  edit.style.display = "none";
+  row.appendChild(edit);
+
+  const panel = document.createElement("div");
+  panel.className = "gated-edit-panel";
+  panel.hidden = true;
+  const form = document.createElement("div");
+  form.className = "gated-edit";
+  const types = [
+    ["public", "Public"],
+    ["token", "Holders"],
+    ["paid", "Paid"],
+    ["allow", "Allowlist"],
+  ];
+  for (const [type, text] of types) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.gateType = type;
+    btn.textContent = text;
+    form.appendChild(btn);
+  }
+  form.append(
+    editorField("id", "Token id", null),
+    editorField("min", "Minimum held", "numeric"),
+    editorField("price", "Price in HBAR", "decimal"),
+    editorField("accounts", "Allowlist account ids", null),
+  );
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "gated-edit-send";
+  save.textContent = "Save";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "gated-edit-cancel";
+  cancel.textContent = "Cancel";
+  form.append(save, cancel);
+  panel.appendChild(form);
+  row.after(panel);
+
+  const state = { types: new Set(["public"]) };
+  const read = (name) => {
+    const el = form.querySelector(`[data-gate-field="${name}"]`);
+    return el ? el.value.trim() : "";
+  };
+  const chosen = () => (state.types.has("public") ? { type: "public" } : fieldsToGate(state.types, read));
+  const paint = () => {
+    for (const btn of form.querySelectorAll("[data-gate-type]")) {
+      btn.setAttribute("aria-pressed", String(state.types.has(btn.dataset.gateType)));
+    }
+    for (const box of form.querySelectorAll("[data-gate-for]")) {
+      box.hidden = !state.types.has(box.dataset.gateFor);
+    }
+    const gate = chosen();
+    const bad = !!gate && !parseGateUpdate(gate).ok;
+    for (const field of form.querySelectorAll("[data-gate-field]")) {
+      const box = field.closest("[data-gate-for]");
+      const shown = !!(box && state.types.has(box.dataset.gateFor));
+      if (shown && bad && field.value.trim()) field.setAttribute("aria-invalid", "true");
+      else field.removeAttribute("aria-invalid");
+    }
+  };
+  const prefill = () => {
+    const gate = data.gate || {};
+    const next = new Set(["public"]);
+    const values = { id: "", min: "", price: "", accounts: "" };
+    if (gate.type === "token") {
+      next.clear();
+      next.add("token");
+      values.id = gate.id || "";
+      values.min = gate.min != null ? String(gate.min) : "";
+    } else if (gate.type === "paid") {
+      next.clear();
+      next.add("paid");
+      values.price = hbarField(gate.priceTiny);
+    } else if (gate.type === "allow") {
+      next.clear();
+      next.add("allow");
+      values.accounts = Array.isArray(gate.accounts) ? gate.accounts.join(", ") : "";
+    } else if (gate.type === "any") {
+      next.clear();
+      if (gate.id) {
+        next.add("token");
+        values.id = gate.id;
+        values.min = gate.min != null ? String(gate.min) : "";
+      }
+      if (gate.priceTiny != null) {
+        next.add("paid");
+        values.price = hbarField(gate.priceTiny);
+      }
+      if (Array.isArray(gate.accounts) && gate.accounts.length) {
+        next.add("allow");
+        values.accounts = gate.accounts.join(", ");
+      }
+      if (!next.size) next.add("public");
+    }
+    state.types = next;
+    for (const field of form.querySelectorAll("[data-gate-field]")) {
+      field.value = values[field.dataset.gateField] || "";
+    }
+    paint();
+  };
+
+  for (const btn of form.querySelectorAll("[data-gate-type]")) {
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const picked = btn.dataset.gateType;
+      if (picked === "public") {
+        state.types = new Set(["public"]);
+      } else {
+        const copy = new Set(state.types);
+        copy.delete("public");
+        if (copy.has(picked)) copy.delete(picked);
+        else copy.add(picked);
+        state.types = copy.size ? copy : new Set(["public"]);
+      }
+      paint();
+    });
+  }
+  for (const field of form.querySelectorAll("[data-gate-field]")) {
+    field.addEventListener("input", () => paint());
+  }
+  cancel.addEventListener("click", (event) => {
+    event.stopPropagation();
+    panel.hidden = true;
+  });
+  save.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    if (save.disabled) return;
+    const raw = chosen();
+    if (!parseGateUpdate(raw).ok) {
+      paint();
+      toast.error("Check the access fields");
+      return;
+    }
+    save.disabled = true;
+    try {
+      await submitGateUpdate({
+        topicId: data.topicId,
+        postTs: data.consensusTimestamp,
+        payer: data.payer,
+        gate: raw,
+      });
+      const next = parseGateUpdate(raw);
+      if (next.ok) {
+        data.gate = next;
+        labelEl.textContent = gateLabel(next);
+      }
+      panel.hidden = true;
+    } catch (err) {
+      if (!err || err.message !== HCS_TOO_LONG) {
+        toast.error(err && err.message ? err.message : "Could not update access");
+      }
+    } finally {
+      save.disabled = false;
+    }
+  });
+  edit.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (panel.hidden) prefill();
+    panel.hidden = !panel.hidden;
+  });
+  panel.addEventListener("click", (event) => event.stopPropagation());
+
+  import("./web3.js").then((web3) => {
+    if (bareAccount(web3.connectedAccount) !== bareAccount(data.payer)) return;
+    edit.hidden = false;
+    edit.style.display = "";
+  }).catch(() => {});
+}
+
 async function unlock(record, btn, row) {
   if (btn.disabled) return;
   btn.disabled = true;
@@ -311,7 +533,8 @@ export function mountGatedPopup(sheet, record) {
   btn.type = "button";
   btn.className = "gated-unlock";
   btn.textContent = "Unlock";
-  row.append(icon, span("gated-lock-text", label), btn);
+  const labelEl = span("gated-lock-text", label);
+  row.append(icon, labelEl, btn);
   if (!data.gated) {
     btn.disabled = true;
     row.append(span("gated-lock-note", "The locked file is not up yet."));
@@ -322,4 +545,5 @@ export function mountGatedPopup(sheet, record) {
     });
   }
   host.appendChild(row);
+  mountGateEditor(row, data, labelEl);
 }
