@@ -845,13 +845,13 @@
           <div class="options-column-title" id="draw-column-title">Draw</div>
 
           <div id="draw-shape-switch" style="display: flex;">
-            <button id="show-draw-marker" class="toolbar-column-first-settings-btns">Marker ✅
+            <button id="show-draw-marker" class="toolbar-column-first-settings-btns">Marker
             </button>
-            <button id="hide-draw-marker" style="display: none;" class="toolbar-column-first-settings-btns">Marker ⛔
+            <button id="hide-draw-marker" style="display: none;" class="toolbar-column-first-settings-btns">Marker
             </button>
-            <button id="show-draw-polygon" class="toolbar-column-settings-btns" style="margin-left: 1vw;">Polygon ✅
+            <button id="show-draw-polygon" class="toolbar-column-settings-btns">Polygon
             </button>
-            <button id="hide-draw-polygon" style="display: none;" class="toolbar-column-settings-btns" style="margin-left: 1vw;">Polygon ⛔
+            <button id="hide-draw-polygon" style="display: none;" class="toolbar-column-settings-btns">Polygon
             </button>
           </div>
           
@@ -861,10 +861,6 @@
 
           <div id="draw-marker-editor" class="draw-popup-editor">
             <div class="draw-form-scroll">
-            <div id="draw-marker-cover-preview" class="draw-cover-preview draw-cover-preview-marker" role="button" tabindex="0" aria-label="Marker cover">
-              <span class="draw-cover-hint">Cover</span>
-              <img alt="" hidden>
-            </div>
             <div class="maplibregl-popup">
               <div class="maplibregl-popup-content">
                 <div class="popup-sheet">
@@ -874,11 +870,17 @@
                     </div>
                   </div>
                   <div class="popup-body" style="text-align: center;">
-                    <div id="draw-marker-media" class="popup-media-card draw-popup-media" role="button" tabindex="0" aria-label="Upload up to 4 images, or one video">
-                      <span class="draw-popup-media-hint">Images / video</span>
-                      <img alt="" hidden>
-                      <video muted playsinline loop autoplay hidden></video>
-                      <button type="button" class="draw-popup-clear" hidden aria-label="Remove image">×</button>
+                    <div class="draw-media-row">
+                      <div id="draw-marker-cover-preview" class="draw-cover-preview draw-cover-preview-marker" role="button" tabindex="0" aria-label="Marker cover">
+                        <span class="draw-cover-hint">Cover</span>
+                        <img alt="" hidden>
+                      </div>
+                      <div id="draw-marker-media" class="popup-media-card draw-popup-media" role="button" tabindex="0" aria-label="Upload up to 4 images, or one video">
+                        <span class="draw-popup-media-hint">Images / video</span>
+                        <img alt="" hidden>
+                        <video muted playsinline loop autoplay hidden></video>
+                        <button type="button" class="draw-popup-clear" hidden aria-label="Remove image">×</button>
+                      </div>
                     </div>
                     <div id="draw-marker-gallery" class="draw-gallery" hidden></div>
                     <div class="draw-text-wrap" data-expand-title="Message">
@@ -887,13 +889,15 @@
                     </div>
                   </div>
                   <div class="popup-gap"></div>
-                  <div class="draw-coord-fields">
-                    <textarea class="toolbar-column" type="text" rows="1" id="input-field-2-3" placeholder="Coordinates long,lat"
-                    oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px';" onclick="event.stopPropagation();"
-                    ></textarea>
-                  </div>
-                  <div class="popup-dock draw-popup-topic-row">
-                    <span id="draw-marker-topic" class="popup-top-topic draw-popup-topic" contenteditable="true" role="textbox" aria-label="Topic" data-placeholder="Topic id/domain/account id" data-max="100"></span>
+                  <div class="draw-place-row">
+                    <div class="draw-coord-fields">
+                      <textarea class="toolbar-column" type="text" rows="1" id="input-field-2-3" placeholder="Coordinates long,lat"
+                      oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px';" onclick="event.stopPropagation();"
+                      ></textarea>
+                    </div>
+                    <div class="popup-dock draw-popup-topic-row">
+                      <span id="draw-marker-topic" class="popup-top-topic draw-popup-topic" contenteditable="true" role="textbox" aria-label="Topic" data-placeholder="Topic id/domain/account id" data-max="100"></span>
+                    </div>
                   </div>
                   <div class="draw-gate" data-gate-kind="marker" hidden>
                     <div class="draw-submit-row" role="group" aria-label="Who opens the locked file">
@@ -926,8 +930,8 @@
             </div>
             </div>
             <div class="draw-submit-row" data-expand-footer>
-              <button type="button" id="submit-button-Create_Marker" class="toolbar-column-btns" data-expand-send title="Submit regular" aria-label="Submit regular">🌍 Submit regular</button>
-              <button type="button" id="submit-button-Create_encrypted-Marker" class="toolbar-column-btns" data-expand-send title="Submit encrypted" aria-label="Submit encrypted">🔒 Submit encrypted</button>
+              <button type="button" id="submit-button-Create_Marker" class="toolbar-column-btns" data-expand-send title="Submit regular" aria-label="Submit regular"><span class="draw-submit-label"><svg class="draw-submit-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg> Submit regular</span></button>
+              <button type="button" id="submit-button-Create_encrypted-Marker" class="toolbar-column-btns" data-expand-send title="Submit encrypted" aria-label="Submit encrypted"><span class="draw-submit-label"><svg class="draw-submit-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Submit encrypted</span></button>
             </div>
             <textarea id="input-field-2-1" maxlength="20" hidden></textarea>
             <textarea id="input-field-2-2" hidden></textarea>
@@ -957,12 +961,6 @@
 
           <div id="draw-polygon-editor" class="draw-popup-editor">
             <div class="draw-form-scroll">
-            <div id="draw-polygon-cover-preview" class="draw-cover-preview draw-cover-preview-polygon" role="button" tabindex="0" aria-label="Polygon cover">
-              <span class="draw-popup-media-hint">Cover</span>
-              <img alt="" hidden>
-              <video muted playsinline loop autoplay hidden></video>
-              <button type="button" class="draw-popup-clear" hidden aria-label="Remove cover">×</button>
-            </div>
             <div class="maplibregl-popup">
               <div class="maplibregl-popup-content">
                 <div class="popup-sheet">
@@ -972,11 +970,19 @@
                     </div>
                   </div>
                   <div class="popup-body" style="text-align: center;">
-                    <div id="draw-polygon-media" class="popup-media-card draw-popup-media" role="button" tabindex="0" aria-label="Upload up to 4 images, or one video">
-                      <span class="draw-popup-media-hint">Images / video</span>
-                      <img alt="" hidden>
-                      <video muted playsinline loop autoplay hidden></video>
-                      <button type="button" class="draw-popup-clear" hidden aria-label="Remove image">×</button>
+                    <div class="draw-media-row">
+                      <div id="draw-polygon-cover-preview" class="draw-cover-preview draw-cover-preview-polygon" role="button" tabindex="0" aria-label="Polygon cover">
+                        <span class="draw-popup-media-hint">Cover</span>
+                        <img alt="" hidden>
+                        <video muted playsinline loop autoplay hidden></video>
+                        <button type="button" class="draw-popup-clear" hidden aria-label="Remove cover">×</button>
+                      </div>
+                      <div id="draw-polygon-media" class="popup-media-card draw-popup-media" role="button" tabindex="0" aria-label="Upload up to 4 images, or one video">
+                        <span class="draw-popup-media-hint">Images / video</span>
+                        <img alt="" hidden>
+                        <video muted playsinline loop autoplay hidden></video>
+                        <button type="button" class="draw-popup-clear" hidden aria-label="Remove image">×</button>
+                      </div>
                     </div>
                     <div id="draw-polygon-gallery" class="draw-gallery" hidden></div>
                     <div class="draw-text-wrap" data-expand-title="Message">
@@ -985,16 +991,18 @@
                     </div>
                   </div>
                   <div class="popup-gap"></div>
-                  <div class="draw-coord-fields draw-coord-fields-pair">
-                    <textarea class="toolbar-column" type="text" rows="1" id="input-field-3-3" placeholder="TOP LEFT long,lat"
-                    onclick="event.stopPropagation();" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px';"
-                    ></textarea>
-                    <textarea class="toolbar-column" type="text" rows="1" id="input-field-3-5" placeholder="BOTTOM RIGHT long,lat"
-                    onclick="event.stopPropagation();" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px';"
-                    ></textarea>
-                  </div>
-                  <div class="popup-dock draw-popup-topic-row">
-                    <span id="draw-polygon-topic" class="popup-top-topic draw-popup-topic" contenteditable="true" role="textbox" aria-label="Topic" data-placeholder="Topic id/domain/account id" data-max="100"></span>
+                  <div class="draw-place-row">
+                    <div class="draw-coord-fields draw-coord-fields-pair">
+                      <textarea class="toolbar-column" type="text" rows="1" id="input-field-3-3" placeholder="TOP LEFT long,lat"
+                      onclick="event.stopPropagation();" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px';"
+                      ></textarea>
+                      <textarea class="toolbar-column" type="text" rows="1" id="input-field-3-5" placeholder="BOTTOM RIGHT long,lat"
+                      onclick="event.stopPropagation();" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px';"
+                      ></textarea>
+                    </div>
+                    <div class="popup-dock draw-popup-topic-row">
+                      <span id="draw-polygon-topic" class="popup-top-topic draw-popup-topic" contenteditable="true" role="textbox" aria-label="Topic" data-placeholder="Topic id/domain/account id" data-max="100"></span>
+                    </div>
                   </div>
                   <div class="draw-gate" data-gate-kind="polygon" hidden>
                     <div class="draw-submit-row" role="group" aria-label="Who opens the locked file">
@@ -1027,8 +1035,8 @@
             </div>
             </div>
             <div class="draw-submit-row" data-expand-footer>
-              <button type="button" id="submit-button-Create_Polygon" class="toolbar-column-btns" data-expand-send title="Submit regular" aria-label="Submit regular">🌍 Submit regular</button>
-              <button type="button" id="submit-button-Create_encrypted-Polygon" class="toolbar-column-btns" data-expand-send title="Submit encrypted" aria-label="Submit encrypted">🔒 Submit encrypted</button>
+              <button type="button" id="submit-button-Create_Polygon" class="toolbar-column-btns" data-expand-send title="Submit regular" aria-label="Submit regular"><span class="draw-submit-label"><svg class="draw-submit-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg> Submit regular</span></button>
+              <button type="button" id="submit-button-Create_encrypted-Polygon" class="toolbar-column-btns" data-expand-send title="Submit encrypted" aria-label="Submit encrypted"><span class="draw-submit-label"><svg class="draw-submit-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Submit encrypted</span></button>
             </div>
             <textarea id="input-field-3-1" maxlength="20" hidden></textarea>
             <textarea id="input-field-3-2" hidden></textarea>

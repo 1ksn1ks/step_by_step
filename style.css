@@ -11531,8 +11531,8 @@ video.has-poster:not([src])::-webkit-media-controls-overlay-play-button {
    sizes as a posted popup: the title and the message take the popup's own
    font (and its Font size setting), the picture card is its 16:9 frame, the
    topic is the footer chip, and the place sits as chips above it where
-   the hearts would be. On the Draw page the frame fills the page under
-   Cover, the way a popup fills the screen. */
+   the hearts would be. On the Draw page the frame fills the page, the
+   way a popup fills the screen. */
 .draw-popup-editor .popup-nav {
   margin-top: calc(var(--u) * 0.6);
 }
@@ -11727,7 +11727,7 @@ video.has-poster:not([src])::-webkit-media-controls-overlay-play-button {
   flex-direction: column;
   flex: 1 0 auto !important;
 }
-#feed-chat.is-draw #draw-column .draw-popup-editor .popup-body > .popup-media-card.draw-popup-media {
+#feed-chat.is-draw #draw-column .draw-popup-editor .popup-body > .draw-media-row {
   flex: 0 0 auto;
 }
 #feed-chat.is-draw #draw-column .draw-popup-editor .popup-body > .draw-text-wrap {
@@ -29935,4 +29935,411 @@ html.is-draw-picking .live-filter {
 }
 .maplibregl-map > .maplibregl-popup .gated-open > .feed-media-backdrop[hidden] {
   display: none;
+}
+
+/* ── Draw form: one quiet surface ───────────────────────────────────────
+   The marker / polygon form on the Draw page (#draw-column in
+   #feed-chat.is-draw). Every control is the same surface: one corner
+   radius, a hairline rim, one dark translucent fill, and cyan only where
+   something is on. Inside the form the unit is --u (the editor is the
+   100cqi container); the shape switch above it is column chrome, in --fu.
+   These replace the page rules above that size the form with the
+   px-based --ui-* tokens. Everything here starts at #draw-column, so map
+   popups, the settings sample and feed cards keep their own look. Sizes
+   of the typed fields are left alone: a phone keeps their font floor. */
+#feed-chat.is-draw #draw-column {
+  --draw-accent: #22d3ee;
+  --draw-ink: #0a0a12;
+  --draw-line: rgba(255, 255, 255, 0.12);
+  --draw-fill: rgba(255, 255, 255, 0.04);
+  --draw-hover: rgba(34, 211, 238, 0.1);
+  --draw-text: rgba(255, 255, 255, 0.85);
+  --draw-muted: rgba(255, 255, 255, 0.55);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor {
+  --u: calc(100cqi * 0.024);
+  --draw-r: calc(var(--u) * 1.2);
+  --draw-bw: calc(var(--u) * 0.12);
+  --draw-gap: var(--u);
+  margin-top: 0;
+}
+
+/* Marker | Polygon: two halves of one bar. The visible hide-* button is
+   the shape that is on, filled cyan; with neither on, both stay dark. */
+#feed-chat.is-draw #draw-column #draw-shape-switch {
+  box-sizing: border-box;
+  gap: 0;
+  margin: 0 0 calc(var(--fu) * 1.2);
+  border: calc(var(--fu) * 0.12) solid var(--draw-line);
+  border-radius: calc(var(--fu) * 1.2);
+  background: var(--draw-fill);
+  overflow: hidden;
+}
+#feed-chat.is-draw #draw-column #draw-shape-switch > button {
+  justify-content: center;
+  min-height: calc(var(--fu) * 4.6);
+  margin: 0;
+  padding: 0 calc(var(--fu) * 1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--draw-text);
+  font-size: calc(var(--fu) * 1.6);
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#feed-chat.is-draw #draw-column #draw-shape-switch > button[id$="-polygon"] {
+  border-left: calc(var(--fu) * 0.12) solid var(--draw-line);
+}
+#feed-chat.is-draw #draw-column #draw-shape-switch > button[id^="show-"]:is(:hover, :active) {
+  background: var(--draw-hover);
+  color: var(--draw-accent);
+}
+#feed-chat.is-draw #draw-column #draw-shape-switch > button[id^="hide-"] {
+  background: var(--draw-accent);
+  color: var(--draw-ink);
+}
+#feed-chat.is-draw #draw-column #draw-shape-switch > button:focus {
+  outline: none;
+}
+#feed-chat.is-draw #draw-column #draw-shape-switch > button:focus-visible {
+  outline: calc(var(--fu) * 0.15) solid var(--draw-accent);
+  outline-offset: calc(var(--fu) * -0.3);
+}
+
+/* The sample popup loses its white frame here: no rim, glow, clip or
+   fill of its own, and nothing inside is cut off. Real map popups keep
+   theirs. */
+#feed-chat.is-draw #draw-column .draw-popup-editor .maplibregl-popup {
+  border: 0;
+  border-radius: var(--draw-r);
+  background-color: transparent;
+  box-shadow: none;
+  clip-path: none;
+  overflow: visible !important;
+  font-family: Inter, system-ui, sans-serif;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .maplibregl-popup-content {
+  padding: 0;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor :is(.popup-sheet, .popup-body) {
+  row-gap: var(--draw-gap);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .popup-gap {
+  display: none;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .popup-nav {
+  margin: 0;
+}
+
+/* Title: a plain line to type on, the count small and faint at its end. */
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-popup-title.popup-title-bubble {
+  width: 100%;
+  margin: 0;
+  padding: calc(var(--u) * 0.6) calc(var(--u) * 3.2) calc(var(--u) * 0.6) 0;
+  border: 0;
+  border-bottom: var(--draw-bw) solid rgba(255, 255, 255, 0.18);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  text-align: left;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-popup-title.popup-title-bubble:focus {
+  border-bottom-color: var(--draw-accent);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-popup-title::after {
+  right: 0;
+  font-size: calc(var(--u) * 1);
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+/* Cover and Images / video: two matching tiles in one row. The marker's
+   cover still fills its tile; the polygon's is shown whole. */
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-media-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--draw-gap);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-media-row > :is(.draw-cover-preview, .draw-popup-media) {
+  position: relative;
+  box-sizing: border-box;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  margin: 0;
+  border: var(--draw-bw) solid var(--draw-line);
+  border-radius: var(--draw-r);
+  background: var(--draw-fill);
+  box-shadow: none;
+  overflow: hidden;
+  animation: none;
+}
+/* The shared card rule shows img / video as blocks even while hidden; an
+   empty one drew a broken-image rim and pushed a video out of view. */
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-media-row > :is(.draw-cover-preview, .draw-popup-media) > :is(img, video)[hidden] {
+  display: none;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-media-row > .draw-cover-preview.is-auto {
+  border-style: dashed;
+  border-color: rgba(34, 211, 238, 0.6);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-media-row > .draw-cover-preview.is-auto::after {
+  font-size: calc(var(--u) * 1);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-media-row > :is(.draw-cover-preview, .draw-popup-media):is(:hover, :focus-visible) {
+  border-color: rgba(34, 211, 238, 0.45);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-media-row > :is(.draw-cover-preview, .draw-popup-media):focus {
+  outline: none;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-media-row :is(.draw-cover-hint, .draw-popup-media-hint) {
+  color: var(--draw-muted);
+  font-family: inherit;
+  font-size: calc(var(--u) * 1.3);
+  font-weight: 500;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gallery {
+  width: 100%;
+  margin: 0;
+}
+
+/* Message: the same surface with a dashed rim, a roomy box to write in. */
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-popup-text.popup-text-bubble {
+  width: 100%;
+  min-height: calc(var(--u) * 7);
+  margin: 0;
+  padding: calc(var(--u) * 1) calc(var(--u) * 1.2) calc(var(--u) * 2.4);
+  border: var(--draw-bw) dashed rgba(255, 255, 255, 0.18);
+  border-radius: var(--draw-r);
+  background: var(--draw-fill);
+  box-shadow: none;
+  text-align: left;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-popup-text.popup-text-bubble:focus {
+  border-color: rgba(34, 211, 238, 0.6);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-byte-counter {
+  right: calc(var(--u) * 1.2);
+}
+
+/* Place and topic: small muted pills in one row. A marker's spot and its
+   topic share it; a polygon's two corners sit side by side over the
+   topic. Where a phone holds the fields at its font floor, a polygon's
+   corners take a row each so the pins keep their room. */
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-place-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-place-row > .draw-coord-fields {
+  display: contents;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-place-row > .draw-coord-fields > * {
+  flex: 1 1 calc(var(--u) * 18);
+  width: auto;
+  min-width: 0;
+  margin: 0;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-place-row > .draw-popup-topic-row {
+  flex: 1 1 calc(var(--u) * 14);
+  min-width: 0;
+  height: auto;
+  margin: 0;
+}
+@media (hover: none) and (pointer: coarse) {
+  #feed-chat.is-draw #draw-column .draw-popup-editor .draw-place-row > .draw-coord-fields > * {
+    flex-basis: calc(var(--u) * 24);
+  }
+  #feed-chat.is-draw #draw-column .draw-popup-editor .draw-place-row > .draw-coord-fields-pair > * {
+    flex-basis: 100%;
+  }
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-coord-fields textarea.toolbar-column,
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-popup-topic.popup-top-topic {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.9);
+  border: var(--draw-bw) solid var(--draw-line);
+  border-radius: var(--draw-r);
+  background: var(--draw-fill);
+  box-shadow: none;
+  color: var(--draw-text);
+  line-height: calc(var(--u) * 3);
+  letter-spacing: normal;
+  text-align: left;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-place-row .draw-coord-wrap > textarea.toolbar-column {
+  padding-right: calc(var(--pick-size) + var(--u) * 0.8);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-place-row :is(textarea.toolbar-column, .draw-popup-topic.popup-top-topic) {
+  color: rgba(255, 255, 255, 0.7);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-coord-fields textarea.toolbar-column::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-popup-topic.popup-top-topic:empty::before {
+  opacity: 0.6;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor :is(.draw-coord-fields textarea.toolbar-column, .draw-popup-topic.popup-top-topic):focus {
+  outline: none;
+  border-color: rgba(34, 211, 238, 0.6);
+}
+@media not all and (hover: none) and (pointer: coarse) {
+  #feed-chat.is-draw #draw-column .draw-popup-editor .draw-popup-topic.popup-top-topic {
+    font-size: calc(var(--u) * 1.2);
+  }
+}
+
+/* Who opens the locked file: Public | Holders | Paid | Allowlist, four
+   equal parts of one bar, the picked one filled cyan. The rows under it
+   (token, price, accounts, Locked file, Retry lock) are the same slim
+   surface. Their hidden attribute still decides when they show. */
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > .draw-submit-row {
+  gap: 0;
+  margin: calc(var(--u) * 0.6) 0 0;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > .draw-submit-row[role="group"] {
+  gap: 0;
+  margin: 0;
+  border: var(--draw-bw) solid var(--draw-line);
+  border-radius: var(--draw-r);
+  background: var(--draw-fill);
+  overflow: hidden;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate .toolbar-column-btns {
+  height: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--draw-text);
+  font-family: inherit;
+  font-size: calc(var(--u) * 1.4);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: none;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > [role="group"] > [data-gate-type] {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: calc(var(--u) * 4.4);
+  padding: 0 calc(var(--u) * 0.4);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > [role="group"] > [data-gate-type] + [data-gate-type] {
+  border-left: var(--draw-bw) solid var(--draw-line);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > [role="group"] > [data-gate-type]:is(:hover, :active) {
+  background: var(--draw-hover);
+  color: var(--draw-accent);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > [role="group"] > [data-gate-type][aria-pressed="true"] {
+  background: var(--draw-accent);
+  color: var(--draw-ink);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > .draw-submit-row:not([role="group"]) > .toolbar-column-btns {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: calc(var(--u) * 0.85) calc(var(--u) * 1);
+  border: var(--draw-bw) solid var(--draw-line);
+  border-radius: var(--draw-r);
+  background: var(--draw-fill);
+  font-size: calc(var(--u) * 1.3);
+  font-weight: 500;
+  text-align: center;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > .draw-submit-row:not([role="group"]) > .toolbar-column-btns:is(:hover, :active) {
+  border-color: rgba(34, 211, 238, 0.45);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > .draw-coord-fields {
+  flex-direction: row;
+  align-items: stretch;
+  gap: calc(var(--u) * 0.6);
+  margin: calc(var(--u) * 0.6) 0 0;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate > .draw-coord-fields > * {
+  flex: 1 1 0;
+  width: auto;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate .toolbar-column-btns:focus {
+  outline: none;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-gate .toolbar-column-btns:focus-visible {
+  outline: calc(var(--u) * 0.15) solid var(--draw-accent);
+  outline-offset: calc(var(--u) * -0.3);
+}
+
+/* Submit: regular filled cyan, encrypted outlined in cyan, side by side
+   at one height. The icon is an inline SVG in the text colour. The row
+   sits a hairline in: the editor's clip snaps to whole pixels and would
+   cut the outlined button's right edge. */
+#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] {
+  gap: calc(var(--u) * 0.8);
+  margin: var(--draw-gap) 0 0;
+  padding: 0 var(--draw-bw);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > .toolbar-column-btns {
+  flex: 1 1 0;
+  min-width: 0;
+  height: auto;
+  min-height: calc(var(--u) * 5);
+  margin: 0;
+  padding: 0 calc(var(--u) * 1);
+  border: calc(var(--u) * 0.15) solid var(--draw-accent);
+  border-radius: var(--draw-r);
+  background: transparent;
+  box-shadow: none;
+  color: var(--draw-accent);
+  font-family: inherit;
+  font-size: calc(var(--u) * 1.5);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  animation: none;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > :is(#submit-button-Create_Marker, #submit-button-Create_Polygon) {
+  background: var(--draw-accent);
+  color: var(--draw-ink);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > :is(#submit-button-Create_encrypted-Marker, #submit-button-Create_encrypted-Polygon):is(:hover, :active) {
+  background: var(--draw-hover);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > :is(#submit-button-Create_Marker, #submit-button-Create_Polygon):is(:hover, :active) {
+  background: #67e8f9;
+  border-color: #67e8f9;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > .toolbar-column-btns:focus {
+  outline: none;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > .toolbar-column-btns:focus-visible {
+  outline: calc(var(--u) * 0.15) solid #ffffff;
+  outline-offset: calc(var(--u) * 0.2);
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-submit-label {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  min-width: 0;
+}
+#feed-chat.is-draw #draw-column .draw-popup-editor .draw-submit-icon {
+  flex: none;
+  width: calc(var(--u) * 1.6);
+  height: calc(var(--u) * 1.6);
 }
