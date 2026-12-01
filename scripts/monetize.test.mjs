@@ -23,7 +23,9 @@ import {
   monetizeConfig,
   parseGate,
   parseGateUpdate,
+  receiptKey,
   resolveGateTimeline,
+  resolvePaidUnlock,
   sealedObjectKey,
   splitAmounts,
   verifyPaidUnlock,
@@ -866,6 +868,72 @@ test("a past payment matches the price that was in effect then", async () => {
     { ts: "1700000004.000000000", gate: parseGateUpdate({ type: "public" }) },
   ]);
   assert.deepEqual(await canAccess({ account: BUYER, postPayer: CREATOR, gate: opened.gate }), { ok: true });
+});
+
+test("a stored receipt re-verifies one transfer and a new payment is saved", async () => {
+  const key = `receipts/${TOPIC}/${POST_TS}/${BUYER}.json`;
+  assert.equal(receiptKey(TOPIC, POST_TS, BUYER), key);
+  assert.equal(receiptKey("not-a-topic", POST_TS, BUYER), "");
+  assert.equal(receiptKey(TOPIC, "nope", BUYER), "");
+  assert.equal(receiptKey(TOPIC, POST_TS, "payer"), "");
+  const gate = parseGate(markerGate({ type: "paid", priceHbar: "0.5" }));
+  const urls = [];
+  const ctx = {
+    mirror: "https://mirror.test",
+    txAttempts: 1,
+    txPauseMs: 0,
+    fetchMirror: async (url) => {
+      urls.push(url);
+      if (String(url).includes("/api/v1/transactions?")) return { ok: false, status: 500, json: null };
+      if (url.endsWith("/api/v1/transactions/0.0.100-1700000099-000000001")) {
+        return { ok: true, status: 200, json: { transactions: [transfer()] } };
+      }
+      return { ok: false, status: 404, json: null };
+    },
+  };
+  const base = {
+    buyer: BUYER,
+    postTs: POST_TS,
+    creator: CREATOR,
+    appAccount: APP,
+    cut: CUT,
+    topicId: TOPIC,
+    timeline: [{ ts: POST_TS, gate }],
+  };
+  const kept = new Map();
+  const store = {
+    async get(k) { return kept.has(k) ? kept.get(k) : null; },
+    async put(k, body) { kept.set(k, body); },
+    async del(k) { kept.delete(k); },
+  };
+  kept.set(key, {
+    txId: TX,
+    consensusTs: "1700000099.000000001",
+    priceTiny: "50000000",
+    at: 1,
+    header: "nope",
+  });
+  const again = await resolvePaidUnlock(ctx, { ...base, store });
+  assert.equal(again.ok, true);
+  assert.equal(urls.some((url) => url.includes("/api/v1/transactions?")), false);
+  assert.equal(urls.length, 1);
+  kept.clear();
+  urls.length = 0;
+  const first = await resolvePaidUnlock(ctx, { ...base, txId: TX, store });
+  assert.equal(first.ok, true);
+  const saved = kept.get(key);
+  assert.equal(saved.txId, TX);
+  assert.equal(saved.consensusTs, "1700000099.000000001");
+  assert.equal(saved.priceTiny, "50000000");
+  assert.equal(Number.isFinite(saved.at), true);
+  assert.deepEqual(Object.keys(saved).sort(), ["at", "consensusTs", "priceTiny", "txId"]);
+  const loud = {
+    async get() { return null; },
+    async put() { throw new Error("r2"); },
+    async del() {},
+  };
+  const still = await resolvePaidUnlock(ctx, { ...base, txId: TX, store: loud });
+  assert.equal(still.ok, true);
 });
 
 test("sealedObjectKey is only an extensionless markers name on our base", () => {

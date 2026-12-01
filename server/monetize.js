@@ -8,6 +8,7 @@ import { PrivateKey } from "@hashgraph/sdk";
 import {
   MAX_TINYBAR,
   bareAccount,
+  canonicalTxId,
   isPostBody,
   mirrorTxPath,
   normalizeConsensusTs,
@@ -29,9 +30,12 @@ const GATED_DESC_PAGES = 3;
 const BUYER_TX_PAGE = 25;
 const BUYER_TX_PAGES = 4;
 const TAIL_TTL_MS = 20000;
+const RECEIPT_TTL_MS = 20000;
+const RECEIPT_KEY = /^receipts\/\d+\.\d+\.\d+\/\d{1,16}\.\d{9}\/\d+\.\d+\.\d+\.json$/;
 // Tests reuse one topic and post timestamp with different mirrors.
 // A shared cache would answer the second call with the first scan.
 const tailCache = new Map();
+const receiptCache = new Map();
 const GATED_MIME = new Set([
   "image/png",
   "image/jpeg",
@@ -263,6 +267,8 @@ export function assessPaidUnlock(tx, input) {
     priceTiny: split.priceTiny,
     creatorTiny: split.creatorTiny,
     appTiny: split.appTiny,
+    txId: canonicalTxId(tx.transaction_id),
+    consensusTs: normalizeConsensusTs(tx.consensus_timestamp),
   };
 }
 
@@ -1002,8 +1008,8 @@ export async function verifyHistoricalUnlock(ctx, input) {
   return assessHistoricalUnlock(fetched.tx, input);
 }
 
-// Successful crypto transfers after the post. The first memo and then-price
-// match opens the file, so a later view does not ask for the price again.
+// Newest crypto transfers after the post, up to the page cap. The first memo
+// and then-price match opens the file.
 export async function findHistoricalUnlock(ctx, input) {
   const spec = input || {};
   const buyer = bareAccount(spec.buyer);
@@ -1011,7 +1017,7 @@ export async function findHistoricalUnlock(ctx, input) {
   const mirror = ctx && ctx.mirror;
   if (!buyer || !postTs) return fail("bad post");
   if (!mirror || !ctx || typeof ctx.fetchMirror !== "function") return fail("mirror", 502);
-  let url = `${mirror}/api/v1/transactions?account.id=${encodeURIComponent(buyer)}&transactiontype=cryptotransfer&timestamp=gt:${postTs}&order=asc&limit=${BUYER_TX_PAGE}`;
+  let url = `${mirror}/api/v1/transactions?account.id=${encodeURIComponent(buyer)}&transactiontype=cryptotransfer&timestamp=gt:${postTs}&order=desc&limit=${BUYER_TX_PAGE}`;
   const seen = new Set();
   for (let page = 0; url && page < BUYER_TX_PAGES && !seen.has(url); page += 1) {
     seen.add(url);
@@ -1029,6 +1035,146 @@ export async function findHistoricalUnlock(ctx, input) {
     url = nextMirrorUrl(mirror, link);
   }
   return null;
+}
+
+// receipts/<topic>/<postTs>/<buyer>.json — only ids that already parse.
+export function receiptKey(topicId, postTs, buyer) {
+  const topic = bareAccount(topicId);
+  const ts = normalizeConsensusTs(postTs);
+  const account = bareAccount(buyer);
+  if (!topic || !ts || !account) return "";
+  const key = `receipts/${topic}/${ts}/${account}.json`;
+  return RECEIPT_KEY.test(key) ? key : "";
+}
+
+function receiptPrice(value) {
+  try {
+    const n = typeof value === "bigint" ? value : BigInt(value);
+    if (n < 1n) return "";
+    return n.toString();
+  } catch {
+    return "";
+  }
+}
+
+function receiptAt(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && Number.isFinite(Date.parse(value))) return value;
+  return null;
+}
+
+function receiptRecord(paid, now = Date.now()) {
+  if (!paid || !paid.ok) return null;
+  const txId = canonicalTxId(paid.txId);
+  const consensusTs = normalizeConsensusTs(paid.consensusTs);
+  const priceTiny = receiptPrice(paid.priceTiny);
+  const at = receiptAt(now);
+  if (!txId || !consensusTs || !priceTiny || at == null) return null;
+  return { txId, consensusTs, priceTiny, at };
+}
+
+function parseReceipt(raw) {
+  let data = raw;
+  if (typeof raw === "string") {
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const txId = canonicalTxId(data.txId);
+  const consensusTs = normalizeConsensusTs(data.consensusTs);
+  const priceTiny = typeof data.priceTiny === "string" && /^\d+$/.test(data.priceTiny) ? data.priceTiny : "";
+  const at = receiptAt(data.at);
+  if (!txId || !consensusTs || !priceTiny || at == null) return null;
+  return { txId, consensusTs, priceTiny, at };
+}
+
+function rememberReceipt(key, body) {
+  if (process.env.NODE_TEST_CONTEXT) return;
+  if (!key || !body) return;
+  receiptCache.set(key, { at: Date.now(), body });
+  while (receiptCache.size > 200) {
+    const oldest = receiptCache.keys().next().value;
+    receiptCache.delete(oldest);
+  }
+}
+
+function cachedReceipt(key) {
+  if (process.env.NODE_TEST_CONTEXT) return null;
+  const hit = receiptCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > RECEIPT_TTL_MS) {
+    receiptCache.delete(key);
+    return null;
+  }
+  return hit.body;
+}
+
+function forgetReceipt(key) {
+  receiptCache.delete(key);
+}
+
+async function readReceipt(store, key) {
+  if (!key) return null;
+  const cached = cachedReceipt(key);
+  if (cached) return cached;
+  if (!store || typeof store.get !== "function") return null;
+  try {
+    const body = parseReceipt(await store.get(key));
+    if (body) rememberReceipt(key, body);
+    return body;
+  } catch {
+    return null;
+  }
+}
+
+async function writeReceipt(store, key, paid) {
+  if (!key || !store || typeof store.put !== "function") return;
+  const body = receiptRecord(paid);
+  if (!body) return;
+  try {
+    await store.put(key, body);
+    rememberReceipt(key, body);
+  } catch {
+    // A missed receipt only means the next unlock scans again.
+  }
+}
+
+async function deleteReceipt(store, key) {
+  forgetReceipt(key);
+  if (!key || !store || typeof store.del !== "function") return;
+  try {
+    await store.del(key);
+  } catch {
+    // The bad id is ignored on this call either way.
+  }
+}
+
+// A submitted txId is checked and, when it pays, stored. A later unlock
+// re-checks that one transaction. The buyer list runs only when no receipt
+// can be used. store failures never turn a verified payment into an error.
+export async function resolvePaidUnlock(ctx, input) {
+  const spec = input || {};
+  const store = spec.store;
+  const key = receiptKey(spec.topicId, spec.postTs, spec.buyer);
+  const submitted = spec.txId != null && spec.txId !== "";
+  if (submitted) {
+    const paid = await verifyHistoricalUnlock(ctx, spec);
+    if (paid && paid.ok) await writeReceipt(store, key, paid);
+    return paid;
+  }
+  const saved = await readReceipt(store, key);
+  if (saved && saved.txId) {
+    const paid = await verifyHistoricalUnlock(ctx, { ...spec, txId: saved.txId });
+    if (paid && paid.ok) return paid;
+    if (!paid || (paid.status !== 502 && paid.status !== 404)) await deleteReceipt(store, key);
+    else forgetReceipt(key);
+  }
+  const found = await findHistoricalUnlock(ctx, spec);
+  if (found && found.ok) await writeReceipt(store, key, found);
+  return found;
 }
 
 export function sealedObjectKey(url, base) {

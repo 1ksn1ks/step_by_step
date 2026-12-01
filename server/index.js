@@ -4204,6 +4204,44 @@ async function readSealedObject(key) {
   return readCappedBytes(got && got.Body, SEALED_MAX);
 }
 
+const RECEIPT_MAX = 2048;
+
+// A later unlock reads one small JSON object. A miss or a bad read is null
+// so the route can scan. This is not the ciphertext reader.
+function monetizeReceiptStore() {
+  if (!r2) {
+    return {
+      async get() { return null; },
+      async put() {},
+      async del() {},
+    };
+  }
+  return {
+    async get(key) {
+      try {
+        const got = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }));
+        const bytes = await readCappedBytes(got && got.Body, RECEIPT_MAX);
+        if (!bytes) return null;
+        return JSON.parse(Buffer.from(bytes).toString("utf8"));
+      } catch {
+        return null;
+      }
+    },
+    async put(key, body) {
+      await r2.send(new PutObjectCommand({
+        Bucket: R2_BUCKET,
+        Key: key,
+        Body: Buffer.from(JSON.stringify(body)),
+        ContentType: "application/json",
+        CacheControl: "private, no-store",
+      }));
+    },
+    async del(key) {
+      await r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }));
+    },
+  };
+}
+
 // SDK parse errors can quote the text. Discard them. The key stays here.
 async function readMonetizeAppKey() {
   let PrivateKey;
@@ -4355,8 +4393,7 @@ function mountMonetize(monetize, config, kick) {
     sealedObjectKey,
     canAccess,
     splitAmounts,
-    verifyHistoricalUnlock,
-    findHistoricalUnlock,
+    resolvePaidUnlock,
     encryptGated,
     decryptGated,
   } = monetize;
@@ -4600,27 +4637,28 @@ function mountMonetize(monetize, config, kick) {
       });
       if (!access.ok) {
         if (access.status === 502) return sendJson(res, 502, access.error || "mirror");
-        const paidInput = {
+        const submitted = body.txId != null && body.txId !== "";
+        const paid = await resolvePaidUnlock(donationCtx(), {
           buyer: account,
           postTs: loaded.post.ts,
           creator: loaded.post.payer,
           appAccount: config.appAccount,
           cut: config.cut,
           timeline: loaded.timeline,
-        };
-        if (body.txId != null && body.txId !== "") {
-          const paid = await verifyHistoricalUnlock(donationCtx(), { ...paidInput, txId: body.txId });
+          topicId: loaded.post.topicId,
+          store: monetizeReceiptStore(),
+          ...(submitted ? { txId: body.txId } : {}),
+        });
+        if (submitted) {
           if (paid.error) return sendJson(res, paid.status || 400, paid.error);
           kick();
-        } else {
-          const paid = await findHistoricalUnlock(donationCtx(), paidInput);
-          if (paid && paid.error) return sendJson(res, paid.status || 502, paid.error);
-          if (!paid || !paid.ok) {
-            if (loaded.gate.priceTiny != null) {
-              return sendJson(res, 402, access.error || "payment required");
-            }
-            return sendJson(res, access.status || 400, access.error || "forbidden");
+        } else if (paid && paid.error) {
+          return sendJson(res, paid.status || 502, paid.error);
+        } else if (!paid || !paid.ok) {
+          if (loaded.gate.priceTiny != null) {
+            return sendJson(res, 402, access.error || "payment required");
           }
+          return sendJson(res, access.status || 400, access.error || "forbidden");
         }
       }
       const gated = loaded.gated;
