@@ -709,6 +709,53 @@ test("mirror fails on page 2 → unlock returns 502", async () => {
   assert.ok(unlock.indexOf("if (loaded.error)") < unlock.indexOf("decryptGated"));
 });
 
+test("desc pages that never reach the forward scan fail closed", async () => {
+  let ascPages = 0;
+  let descPages = 0;
+  const tail = await collectPostTail({
+    db: topicDb([]),
+    mirror: "https://mirror.test",
+    fetchMirror: async (url) => {
+      if (String(url).includes("order=desc")) {
+        descPages += 1;
+        const sec = 1700002000 + descPages;
+        const messages = Array.from({ length: 100 }, (_, i) => mirrorMessage(
+          `${sec}.${String(i).padStart(9, "0")}`,
+          { note: descPages * 100 + i },
+        ));
+        return {
+          ok: true,
+          status: 200,
+          json: { messages, links: { next: `/api/v1/topics/${TOPIC}/messages?order=desc&page=${descPages + 1}` } },
+        };
+      }
+      ascPages += 1;
+      const start = (ascPages - 1) * 100;
+      const messages = Array.from({ length: 100 }, (_, i) => {
+        const n = start + i;
+        const body = n === 10
+          ? { gateUpdate: { post: POST_TS, gate: { type: "public" } } }
+          : { note: n };
+        return mirrorMessage(`1700000100.${String(n).padStart(9, "0")}`, body);
+      });
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          messages,
+          links: { next: `/api/v1/topics/${TOPIC}/messages?order=asc&page=${ascPages + 1}` },
+        },
+      };
+    },
+  }, { topicId: TOPIC, postTs: POST_TS, payer: CREATOR });
+  assert.equal(ascPages, 10);
+  assert.equal(descPages, 3);
+  assert.equal(tail.error && tail.error.error, "mirror");
+  assert.equal(tail.error && tail.error.status, 502);
+  assert.equal(tail.gated, null);
+  assert.deepEqual(tail.updates, []);
+});
+
 test("parseGateUpdate accepts public and the four gate shapes", () => {
   assert.equal(parseGate(markerGate({ type: "public" })).ok, false);
   assert.deepEqual(parseGateUpdate({ type: "public" }), { ok: true, type: "public" });

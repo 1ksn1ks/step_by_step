@@ -789,6 +789,7 @@ async function scanAfterPost(ctx, topic, postTs) {
   }
   let mirrorError = null;
   let truncated = false;
+  let lastTs = "";
   if (hasMirror) {
     const assembler = createChunkAssembler();
     let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${postTs}&order=asc&limit=${GATED_MIRROR_PAGE}`;
@@ -812,6 +813,8 @@ async function scanAfterPost(ctx, topic, postTs) {
         }
         count += 1;
         take.push(row);
+        const ts = normalizeConsensusTs(row && row.consensus_timestamp);
+        if (ts) lastTs = ts;
       }
       for (const item of ingestMirrorRows(assembler, topic, take)) {
         if (!item || !item.parsed || typeof item.parsed !== "object") continue;
@@ -832,15 +835,28 @@ async function scanAfterPost(ctx, topic, postTs) {
   }
   if (mirrorError) truncated = false;
   if (!mirrorError && !truncated) writeTailCache(topic, postTs, messages);
-  return { messages, mirrorError, unavailable: false, truncated };
+  return { messages, mirrorError, unavailable: false, truncated, lastTs };
+}
+
+// A desc page reaches the forward scan when one of its rows is the forward
+// scan's last message, or older.
+function pageReaches(list, mark) {
+  for (const row of list) {
+    const ts = normalizeConsensusTs(row && row.consensus_timestamp);
+    if (!ts) continue;
+    if (ts === mark || tsAfter(mark, ts)) return true;
+  }
+  return false;
 }
 
 // Newest messages after the asc cap. Chunks are assembled here too, so a
-// split gateUpdate at the head of the topic is not dropped. A page error
-// means the newest rule was not seen.
-async function scanNewestMessages(ctx, topic, postTs) {
+// split gateUpdate at the head of the topic is not dropped. Paging stops
+// once a page reaches the forward scan. Three pages that never get there
+// leave a gap, so the caller fails closed the same way as a page error.
+async function scanNewestMessages(ctx, topic, postTs, forwardTs) {
   const mirror = ctx && ctx.mirror;
-  if (!mirror || typeof ctx.fetchMirror !== "function") {
+  const mark = normalizeConsensusTs(forwardTs);
+  if (!mirror || typeof ctx.fetchMirror !== "function" || !mark) {
     return { messages: [], error: fail("mirror", 502) };
   }
   const assembler = createChunkAssembler();
@@ -848,6 +864,7 @@ async function scanNewestMessages(ctx, topic, postTs) {
   const seen = new Set();
   const messages = [];
   let pages = 0;
+  let overlapped = false;
   while (url && pages < GATED_DESC_PAGES && !seen.has(url)) {
     seen.add(url);
     pages += 1;
@@ -863,9 +880,14 @@ async function scanNewestMessages(ctx, topic, postTs) {
         payer: item.payer,
       });
     }
+    if (pageReaches(list, mark)) {
+      overlapped = true;
+      break;
+    }
     const link = page.json.links && page.json.links.next;
-    url = pages < GATED_DESC_PAGES ? nextMirrorUrl(mirror, link) : "";
+    url = nextMirrorUrl(mirror, link);
   }
+  if (!overlapped) return { messages: [], error: fail("mirror", 502) };
   return { messages, error: null };
 }
 
@@ -909,7 +931,7 @@ export async function collectPostTail(ctx, input) {
   }
   let messages = scan.messages;
   if (scan.truncated) {
-    const newest = await scanNewestMessages(ctx, topic, postTs);
+    const newest = await scanNewestMessages(ctx, topic, postTs, scan.lastTs);
     if (newest.error) {
       return { updates: [], gated: null, error: newest.error };
     }
