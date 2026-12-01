@@ -5,6 +5,8 @@ import { initialTopicId } from './extracttopic.js';
 import { holdJustHappened, closePressAnchor } from './poiinfo.js';
 import { hitsMoon, onMoonScreen } from './moon.js';
 import { closeTransientMapUI } from './cssLogic.js';
+import { updateClusters } from './marker.js';
+import { updateLocalClusters } from './localnews.js';
 
 // Plain tap/click on the map (PC left-click, phone tap) → a pin with the
 // two actions split around it: 📍 Marker on the left, 🔷 Polygon on the
@@ -316,10 +318,20 @@ function restorePostLayers() {
 // Markers, clusters and the polygon play buttons hide by CSS
 // (html.is-draw-picking without .is-pick-posts); polygon pictures are map
 // layers, so they are switched here.
+function refreshPickClusters() {
+  try {
+    updateClusters(false);
+  } catch (err) {
+    console.error("updateClusters failed", err);
+  }
+  updateLocalClusters(false);
+}
+
 function setPostsShown(show) {
   document.documentElement.classList.toggle('is-pick-posts', show);
   if (show) restorePostLayers();
   else hidePostLayers();
+  if (show) refreshPickClusters();
   const btn = pickBar && pickBar.querySelector('.draw-pick-posts');
   if (!btn) return;
   const label = show ? 'Hide markers and polygons' : 'Show markers and polygons';
@@ -714,6 +726,7 @@ function endPick(done, { fromHistory = false } = {}) {
   // The 3D models skip their draw while picking (loadP2PModels.js) and
   // their loop waits for a frame: kick one so they come straight back.
   map.triggerRepaint();
+  refreshPickClusters();
   if (pickBar) pickBar.hidden = true;
   if (!fromHistory && window.layerClosedByUI && window.layerIsOpen && window.layerIsOpen('drawpick')) {
     window.layerClosedByUI('drawpick');

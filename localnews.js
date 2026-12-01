@@ -168,7 +168,7 @@ let lastLocalSig = null;
 // coordinates and simply pan/zoom with the map. A debounced re-render
 // instead let the cluster state lag the zoom, which read as markers
 // sliding and jumping mid-zoom.
-function updateLocalClusters(force = true) {
+export function updateLocalClusters(force = true) {
   if (localList.length === 0) return;
   rebuildIndexIfNeeded();
   const bounds = map.getBounds().toArray().flat();
