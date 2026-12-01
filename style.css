@@ -29813,9 +29813,30 @@ html.is-draw-picking .live-filter {
 }
 
 /* Gated post on a live map popup (gatedui.js, VITE_MONETIZE=1 only): a
-   lock, the condition, and Unlock over the blurred picture, then the
-   unlocked file in its own layer over it. The feed shows the same popup
-   node, so these parts carry hidden and only this scope shows them. */
+   locked-content card. The lock, the condition, Unlock and Edit access sit
+   centred on a frosted card; the unlocked file then opens in its own layer
+   in the same place. The server keeps only ciphertext, so the frost is
+   CSS alone (gradients and a fine grain), never the locked file. Over a
+   public picture the row covers that card and frosts the picture (blur and
+   dim, gone with the row once open); with no picture the row is itself a
+   card the size of a picture. The feed shows the same popup node, so these
+   parts carry hidden and only this scope shows them. Same language as Edit
+   access: one radius, hairline rims, dark fills, cyan for the action. */
+.maplibregl-map > .maplibregl-popup :is(.gated-lock, .gated-open) {
+  --gate-accent: #22d3ee;
+  --gate-ink: #0a0a12;
+  --gate-line: rgba(255, 255, 255, 0.12);
+  --gate-r: calc(var(--u) * 1.2);
+  --gate-bw: calc(var(--u) * 0.12);
+  /* A picture-sized frame: the body's width at 16:9, never less than the
+     card's own controls. */
+  --gate-frame: max(calc(100cqi * 9 / 16), calc(var(--u) * 18));
+  /* Two fine ring patterns at odd centres and periods: a grain, not a
+     picture. */
+  --gate-grain:
+    repeating-radial-gradient(circle at 23% 31%, rgba(255, 255, 255, 0.04) 0 calc(var(--u) * 0.07), transparent calc(var(--u) * 0.07) calc(var(--u) * 0.19)),
+    repeating-radial-gradient(circle at 71% 77%, rgba(0, 0, 0, 0.1) 0 calc(var(--u) * 0.06), transparent calc(var(--u) * 0.06) calc(var(--u) * 0.23));
+}
 .maplibregl-map > .maplibregl-popup .gated-lock {
   position: absolute;
   inset: 0;
@@ -29824,68 +29845,116 @@ html.is-draw-picking .live-filter {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: calc(var(--u) * 0.6);
+  gap: calc(var(--u) * 0.7);
   padding: calc(var(--u) * 1);
   box-sizing: border-box;
+  border-radius: inherit;
+  background:
+    var(--gate-grain),
+    radial-gradient(90% 70% at 50% 0%, rgba(34, 211, 238, 0.16), transparent 70%),
+    linear-gradient(180deg, rgba(10, 10, 18, 0.35), rgba(10, 10, 18, 0.72));
+  -webkit-backdrop-filter: blur(calc(var(--u) * 1.6)) saturate(1.2) brightness(0.8);
+  backdrop-filter: blur(calc(var(--u) * 1.6)) saturate(1.2) brightness(0.8);
   color: #fff;
   text-align: center;
   pointer-events: none;
 }
-/* No picture: one row in the body, under the text. */
+/* No picture: the row is the card. It takes the body's room left under
+   the text, at least a picture's frame (the text gives that up, below). */
 .maplibregl-map > .maplibregl-popup .popup-body > .gated-lock {
   position: relative;
   inset: auto;
-  flex: none;
-  flex-direction: row;
-  flex-wrap: wrap;
-  padding: calc(var(--u) * 0.6) 0 0;
+  flex: 1 1 0%;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-self: stretch;
+  width: auto;
+  max-width: 100%;
+  min-height: var(--gate-frame);
+  max-height: none;
+  margin: 0;
+  padding: calc(var(--u) * 1.4);
+  border: var(--gate-bw) solid var(--gate-line);
+  border-radius: var(--gate-r);
+  background:
+    var(--gate-grain),
+    radial-gradient(80% 60% at 50% 0%, rgba(34, 211, 238, 0.14), transparent 70%),
+    radial-gradient(70% 60% at 85% 100%, rgba(255, 255, 255, 0.05), transparent 70%),
+    linear-gradient(160deg, #161b27 0%, var(--gate-ink) 100%);
+  box-shadow: inset 0 0 0 var(--gate-bw) rgba(255, 255, 255, 0.03);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overflow: hidden;
 }
 .maplibregl-map > .maplibregl-popup .gated-lock[data-open] {
   display: none;
 }
+/* The lock on a small glass disc. */
 .maplibregl-map > .maplibregl-popup .gated-lock-icon {
-  font-size: calc(var(--u) * 2.6);
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: calc(var(--u) * 4.6);
+  height: calc(var(--u) * 4.6);
+  border: var(--gate-bw) solid var(--gate-line);
+  border-radius: 50%;
+  background: rgba(10, 10, 18, 0.5);
+  box-shadow: 0 0 calc(var(--u) * 2) rgba(34, 211, 238, 0.18);
+  font-size: calc(var(--u) * 2.2);
   line-height: 1;
-  text-shadow: 0 calc(var(--u) * 0.2) calc(var(--u) * 0.8) rgba(0, 0, 0, 0.6);
-}
-.maplibregl-map > .maplibregl-popup .popup-body > .gated-lock > .gated-lock-icon {
-  font-size: calc(var(--u) * 1.8);
 }
 .maplibregl-map > .maplibregl-popup .gated-lock-text,
 .maplibregl-map > .maplibregl-popup .gated-lock-note {
   box-sizing: border-box;
-  max-width: 100%;
-  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.9);
-  border-radius: calc(var(--u) * 10);
-  border: calc(var(--u) * 0.12) solid rgba(255, 255, 255, 0.16);
-  background: rgba(10, 12, 18, 0.58);
-  font-size: calc(var(--u) * 1.3);
+  max-width: min(100%, calc(var(--u) * 32));
+  font-size: calc(var(--u) * 1.4);
+  font-weight: 600;
   line-height: 1.3;
+  text-shadow: 0 calc(var(--u) * 0.1) calc(var(--u) * 0.6) rgba(0, 0, 0, 0.6);
   overflow-wrap: anywhere;
 }
 .maplibregl-map > .maplibregl-popup .gated-lock-note {
-  color: rgba(255, 255, 255, 0.75);
-  font-size: calc(var(--u) * 1.05);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: calc(var(--u) * 1.1);
+  font-weight: 400;
 }
 .maplibregl-map > .maplibregl-popup .gated-unlock {
   appearance: none;
   box-sizing: border-box;
-  height: calc(var(--u) * 4.4);
+  min-width: calc(var(--u) * 12);
+  height: calc(var(--u) * 4.2);
   padding: 0 calc(var(--u) * 2);
-  border: calc(var(--u) * 0.12) solid rgba(255, 255, 255, 0.35);
-  border-radius: calc(var(--u) * 10);
-  background: rgba(15, 15, 20, 0.72);
-  color: #fff;
+  border: var(--gate-bw) solid var(--gate-accent);
+  border-radius: var(--gate-r);
+  background: var(--gate-accent);
+  box-shadow: 0 calc(var(--u) * 0.4) calc(var(--u) * 1.6) rgba(34, 211, 238, 0.25);
+  color: var(--gate-ink);
   font: inherit;
   font-size: calc(var(--u) * 1.5);
+  font-weight: 700;
   line-height: 1;
   cursor: pointer;
   pointer-events: auto;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
+.maplibregl-map > .maplibregl-popup .gated-unlock:is(:hover, :active):not(:disabled) {
+  border-color: #67e8f9;
+  background: #67e8f9;
+}
+.maplibregl-map > .maplibregl-popup .gated-unlock:focus {
+  outline: none;
+}
+.maplibregl-map > .maplibregl-popup .gated-unlock:focus-visible {
+  outline: calc(var(--u) * 0.15) solid #fff;
+  outline-offset: calc(var(--u) * 0.2);
+}
+/* Not up yet: a quiet outline, not the cyan action. */
 .maplibregl-map > .maplibregl-popup .gated-unlock:disabled {
-  opacity: 0.5;
+  border-color: var(--gate-line);
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.5);
   cursor: default;
 }
 .maplibregl-map > .maplibregl-popup .gated-open {
@@ -29899,14 +29968,59 @@ html.is-draw-picking .live-filter {
   border-radius: inherit;
   background-color: #0b0d13;
 }
+/* No picture: the file fills the card the lock was. */
 .maplibregl-map > .maplibregl-popup .popup-body > .gated-open {
   position: relative;
   inset: auto;
-  flex: none;
-  width: calc(var(--u) * 22);
-  aspect-ratio: 1;
-  margin: calc(var(--u) * 0.6) auto 0;
-  border-radius: calc(var(--u) * 2);
+  flex: 1 1 0%;
+  flex-direction: row;
+  align-self: stretch;
+  width: auto;
+  max-width: 100%;
+  min-height: var(--gate-frame);
+  max-height: none;
+  aspect-ratio: auto;
+  margin: 0;
+  box-sizing: border-box;
+  border: var(--gate-bw) solid var(--gate-line);
+  border-radius: var(--gate-r);
+}
+/* Portrait: the text gives the card its frame, as it does the compact
+   picture frame, so both show together; one gap between them. */
+@media (orientation: portrait) {
+  .maplibregl-map > .maplibregl-popup .maplibregl-popup-content > .popup-sheet > .popup-body:has(> .gated-lock) {
+    --popup-msg-room: calc(100% - max(calc(100cqi * 9 / 16), calc(var(--u) * 18)) - var(--popup-gap));
+  }
+  .maplibregl-map > .maplibregl-popup .popup-body:has(> .popup-msg > .popup-text-bubble:not(.is-x-only)) > :is(.gated-lock, .gated-open) {
+    margin-top: var(--popup-gap);
+  }
+}
+/* Landscape, no picture: the card (then the file) has the left card, where
+   a picture goes, and the text the right one, as with a picture. The
+   popup's no-picture rule shows every body box, so [data-open] needs its
+   own rule here, and the editor covers the card flush. */
+@media (orientation: landscape) {
+  .maplibregl-map > .maplibregl-popup .popup-sheet:not(:has(.popup-media-card)):not(:has(> .popup-body > .x-embed-list)):has(> .popup-body > .gated-lock) .popup-body > div:not(.popup-media-card, .x-embed-list, .gated-lock, .gated-open, .gated-edit-panel) {
+    grid-column: 2;
+    grid-row: 4;
+  }
+  .maplibregl-map > .maplibregl-popup .popup-sheet:not(:has(.popup-media-card)):not(:has(> .popup-body > .x-embed-list)) .popup-body > :is(.gated-lock, .gated-open) {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    align-self: stretch;
+    justify-self: stretch;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    max-height: 100%;
+    margin: 0;
+  }
+  .maplibregl-map > .maplibregl-popup .popup-sheet:not(:has(.popup-media-card)):not(:has(> .popup-body > .x-embed-list)) .popup-body > .gated-lock[data-open] {
+    display: none;
+  }
+  .maplibregl-map > .maplibregl-popup .popup-sheet:not(:has(.popup-media-card)):not(:has(> .popup-body > .x-embed-list)) .popup-body > .gated-edit-panel:not([hidden]) {
+    margin-top: 0;
+  }
 }
 .maplibregl-map > .maplibregl-popup .gated-open > :is(img, video):not(.feed-media-backdrop) {
   position: relative;
@@ -29938,7 +30052,7 @@ html.is-draw-picking .live-filter {
 }
 
 /* Edit access (the post creator only, gatedui.js mountGateEditor): a quiet
-   glass pill on the lock row, under Unlock. gatedui.js alone decides who
+   glass button on the lock card, under Unlock. gatedui.js alone decides who
    sees it (hidden plus an inline display: none), so this only styles it
    once both are gone. Its ::after adds tap room above and below. */
 .maplibregl-map > .maplibregl-popup .gated-lock > .gated-edit-btn:not([hidden]) {
@@ -29952,7 +30066,7 @@ html.is-draw-picking .live-filter {
   margin: 0;
   padding: 0 calc(var(--u) * 1.3);
   border: calc(var(--u) * 0.12) solid rgba(255, 255, 255, 0.16);
-  border-radius: calc(var(--u) * 10);
+  border-radius: var(--gate-r);
   background: rgba(10, 12, 18, 0.5);
   box-shadow: none;
   color: rgba(255, 255, 255, 0.78);
