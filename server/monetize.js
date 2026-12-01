@@ -25,6 +25,7 @@ const HEX = /^[0-9a-fA-F]+$/;
 const HBAR_TINYBAR = 100_000_000n;
 const GATED_MIRROR_PAGE = 100;
 const GATED_MIRROR_SCAN = 1000;
+const GATED_DESC_PAGES = 3;
 const BUYER_TX_PAGE = 25;
 const BUYER_TX_PAGES = 4;
 const TAIL_TTL_MS = 20000;
@@ -758,14 +759,17 @@ function writeTailCache(topic, postTs, messages) {
 // One walk of the messages after the post. Local rows are already whole
 // JSON. Mirror rows go through the chunk assembler so a split update or
 // file message is not dropped. The file pick and the rule updates both
-// come from this list.
+// come from this list. A mirror page error leaves the walk incomplete.
+// Hitting the message cap with more left is truncated, not a page error.
 async function scanAfterPost(ctx, topic, postTs) {
   const cached = readTailCache(topic, postTs);
-  if (cached) return { messages: cached, mirrorError: null, unavailable: false };
+  if (cached) return { messages: cached, mirrorError: null, unavailable: false, truncated: false };
   const hasDb = !!(ctx && ctx.db && typeof ctx.db.prepare === "function");
   const mirror = ctx && ctx.mirror;
   const hasMirror = !!(mirror && ctx && typeof ctx.fetchMirror === "function");
-  if (!hasDb && !hasMirror) return { messages: [], mirrorError: fail("mirror", 502), unavailable: true };
+  if (!hasDb && !hasMirror) {
+    return { messages: [], mirrorError: fail("mirror", 502), unavailable: true, truncated: false };
+  }
   const messages = [];
   if (hasDb) {
     const rows = ctx.db.prepare(
@@ -778,6 +782,7 @@ async function scanAfterPost(ctx, topic, postTs) {
     }
   }
   let mirrorError = null;
+  let truncated = false;
   if (hasMirror) {
     const assembler = createChunkAssembler();
     let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${postTs}&order=asc&limit=${GATED_MIRROR_PAGE}`;
@@ -793,8 +798,12 @@ async function scanAfterPost(ctx, topic, postTs) {
       if (page.missing || !page.json) break;
       const list = Array.isArray(page.json.messages) ? page.json.messages : [];
       const take = [];
+      let pageRemainder = false;
       for (const row of list) {
-        if (count >= GATED_MIRROR_SCAN) break;
+        if (count >= GATED_MIRROR_SCAN) {
+          pageRemainder = true;
+          break;
+        }
         count += 1;
         take.push(row);
       }
@@ -807,11 +816,71 @@ async function scanAfterPost(ctx, topic, postTs) {
         });
       }
       const link = page.json.links && page.json.links.next;
-      url = count < GATED_MIRROR_SCAN ? nextMirrorUrl(mirror, link) : "";
+      const nextUrl = nextMirrorUrl(mirror, link);
+      if (count >= GATED_MIRROR_SCAN && (pageRemainder || nextUrl)) {
+        truncated = true;
+        break;
+      }
+      url = nextUrl;
     }
   }
-  if (!mirrorError) writeTailCache(topic, postTs, messages);
-  return { messages, mirrorError, unavailable: false };
+  if (mirrorError) truncated = false;
+  if (!mirrorError && !truncated) writeTailCache(topic, postTs, messages);
+  return { messages, mirrorError, unavailable: false, truncated };
+}
+
+// Newest messages after the asc cap. Chunks are assembled here too, so a
+// split gateUpdate at the head of the topic is not dropped. A page error
+// means the newest rule was not seen.
+async function scanNewestMessages(ctx, topic, postTs) {
+  const mirror = ctx && ctx.mirror;
+  if (!mirror || typeof ctx.fetchMirror !== "function") {
+    return { messages: [], error: fail("mirror", 502) };
+  }
+  const assembler = createChunkAssembler();
+  let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${postTs}&order=desc&limit=${GATED_MIRROR_PAGE}`;
+  const seen = new Set();
+  const messages = [];
+  let pages = 0;
+  while (url && pages < GATED_DESC_PAGES && !seen.has(url)) {
+    seen.add(url);
+    pages += 1;
+    const page = await mirrorJson(ctx, url);
+    if (page.error) return { messages: [], error: page };
+    if (page.missing || !page.json) break;
+    const list = Array.isArray(page.json.messages) ? page.json.messages : [];
+    for (const item of ingestMirrorRows(assembler, topic, list)) {
+      if (!item || !item.parsed || typeof item.parsed !== "object") continue;
+      messages.push({
+        data: item.parsed,
+        ts: item.consensus_timestamp,
+        payer: item.payer,
+      });
+    }
+    const link = page.json.links && page.json.links.next;
+    url = pages < GATED_DESC_PAGES ? nextMirrorUrl(mirror, link) : "";
+  }
+  return { messages, error: null };
+}
+
+function mergeTailMessages(base, extra) {
+  const seen = new Set();
+  const out = [];
+  for (const row of base) {
+    const ts = normalizeConsensusTs(row && row.ts);
+    if (ts) {
+      if (seen.has(ts)) continue;
+      seen.add(ts);
+    }
+    out.push(row);
+  }
+  for (const row of extra) {
+    const ts = normalizeConsensusTs(row && row.ts);
+    if (!ts || seen.has(ts)) continue;
+    seen.add(ts);
+    out.push(row);
+  }
+  return out;
 }
 
 function sortByTs(rows) {
@@ -829,10 +898,25 @@ export async function collectPostTail(ctx, input) {
   const payer = bareAccount(spec.payer);
   if (!topic || !postTs || !payer) return { updates: [], gated: null, error: fail("bad post") };
   const scan = await scanAfterPost(ctx, topic, postTs);
-  if (scan.unavailable) return { updates: [], gated: null, error: scan.mirrorError };
+  if (scan.unavailable || scan.mirrorError) {
+    return { updates: [], gated: null, error: scan.mirrorError || fail("mirror", 502) };
+  }
+  let messages = scan.messages;
+  if (scan.truncated) {
+    const newest = await scanNewestMessages(ctx, topic, postTs);
+    if (newest.error) {
+      return { updates: [], gated: null, error: newest.error };
+    }
+    const extra = [];
+    for (const row of newest.messages) {
+      if (gateUpdateFields(row.data, row.ts, row.payer, postTs, payer)) extra.push(row);
+    }
+    messages = mergeTailMessages(scan.messages, extra);
+    writeTailCache(topic, postTs, messages);
+  }
   let gated = null;
   const updates = [];
-  for (const row of scan.messages) {
+  for (const row of messages) {
     gated = keepLatest(gated, gatedFields(row.data, row.ts, row.payer, postTs, payer));
     const update = gateUpdateFields(row.data, row.ts, row.payer, postTs, payer);
     if (update) updates.push(update);
@@ -848,26 +932,22 @@ export async function collectPostTail(ctx, input) {
       mime: gated.mime,
     }
     : null;
-  return {
-    updates,
-    gated: picked,
-    error: !picked && scan.mirrorError ? scan.mirrorError : null,
-  };
+  return { updates, gated: picked, error: null };
 }
 
 // url, sha256, header, size, and mime come from the topic, never from input.
 export async function findGated(ctx, input) {
   const tail = await collectPostTail(ctx, input);
-  if (tail.gated) return tail.gated;
   if (tail.error) return tail.error;
+  if (tail.gated) return tail.gated;
   return fail("not found", 404);
 }
 
 // Newest valid gateUpdate from the post payer, or null when there is none.
 export async function findGateUpdate(ctx, input) {
   const tail = await collectPostTail(ctx, input);
-  if (tail.updates.length) return tail.updates[tail.updates.length - 1];
   if (tail.error) return tail.error;
+  if (tail.updates.length) return tail.updates[tail.updates.length - 1];
   return null;
 }
 

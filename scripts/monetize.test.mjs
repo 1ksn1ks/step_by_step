@@ -654,6 +654,59 @@ test("findGated reads the gated message on the page after 100 others", async () 
   assert.equal(seen[1], `https://mirror.test${next}`);
 });
 
+test("mirror fails on page 2 → unlock returns 502", async () => {
+  const next = "/api/v1/topics/0.0.555/messages?timestamp=gt:1700000001.000000009&order=asc&limit=100&page=2";
+  const seen = [];
+  const ctx = {
+    db: topicDb([localRow({ ts: "1700000002.000000000", body: gatedBody() })]),
+    mirror: "https://mirror.test",
+    fetchMirror: async () => {
+      seen.push("page");
+      if (seen.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: {
+            messages: [
+              mirrorMessage("1700000003.000000000", gatedBody({ url: LATER_URL, sha256: SHA2 })),
+              mirrorMessage("1700000004.000000000", {
+                gateUpdate: { post: POST_TS, gate: { type: "public" } },
+              }),
+            ],
+            links: { next },
+          },
+        };
+      }
+      return { ok: false, status: 502, json: null };
+    },
+  };
+  const spec = { topicId: TOPIC, postTs: POST_TS, payer: CREATOR };
+  const tail = await collectPostTail(ctx, spec);
+  assert.equal(seen.length, 2);
+  assert.equal(tail.error && tail.error.error, "mirror");
+  assert.equal(tail.error && tail.error.status, 502);
+  assert.equal(tail.gated, null);
+  assert.deepEqual(tail.updates, []);
+  const found = await findGated(ctx, spec);
+  assert.equal(found.error, "mirror");
+  assert.equal(found.status, 502);
+  assert.equal(found.url, undefined);
+  const update = await findGateUpdate(ctx, spec);
+  assert.equal(update.error, "mirror");
+  assert.equal(update.status, 502);
+
+  const src = readFileSync(new URL("../server/index.js", import.meta.url), "utf8");
+  const load = src.slice(src.indexOf("async function loadGatedPost"), src.indexOf("app.post(\"/api/monetize/seal\""));
+  assert.ok(load.indexOf("if (tail.error)") !== -1);
+  assert.ok(load.indexOf("if (tail.error)") < load.indexOf("resolveGateTimeline"));
+  const quote = src.slice(src.indexOf("app.get(\"/api/monetize/quote\""), src.indexOf("app.get(\"/api/monetize/access\""));
+  assert.ok(quote.indexOf("if (loaded.error)") !== -1);
+  assert.ok(quote.indexOf("if (loaded.error)") < quote.indexOf("res.json"));
+  const unlock = src.slice(src.indexOf("app.post(\"/api/monetize/unlock\""));
+  assert.ok(unlock.indexOf("if (loaded.error)") !== -1);
+  assert.ok(unlock.indexOf("if (loaded.error)") < unlock.indexOf("decryptGated"));
+});
+
 test("parseGateUpdate accepts public and the four gate shapes", () => {
   assert.equal(parseGate(markerGate({ type: "public" })).ok, false);
   assert.deepEqual(parseGateUpdate({ type: "public" }), { ok: true, type: "public" });

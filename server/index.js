@@ -4395,13 +4395,16 @@ function mountMonetize(monetize, config, kick) {
       postTs: post.ts,
       payer: post.payer,
     });
+    if (tail.error) {
+      return { error: tail.error.error || "mirror", status: tail.error.status || 502 };
+    }
     const resolved = resolveGateTimeline(gate, post.ts, tail.updates);
     return {
       post,
       gate: resolved.gate,
       timeline: resolved.timeline,
       gated: tail.gated,
-      gatedError: tail.gated ? null : (tail.error || { error: "not found", status: 404 }),
+      gatedError: tail.gated ? null : { error: "not found", status: 404 },
     };
   }
 
