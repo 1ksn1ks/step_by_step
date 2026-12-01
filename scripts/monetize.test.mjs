@@ -711,24 +711,10 @@ test("mirror fails on page 2 → unlock returns 502", async () => {
 
 test("desc pages that never reach the forward scan fail closed", async () => {
   let ascPages = 0;
-  let descPages = 0;
   const tail = await collectPostTail({
     db: topicDb([]),
     mirror: "https://mirror.test",
-    fetchMirror: async (url) => {
-      if (String(url).includes("order=desc")) {
-        descPages += 1;
-        const sec = 1700002000 + descPages;
-        const messages = Array.from({ length: 100 }, (_, i) => mirrorMessage(
-          `${sec}.${String(i).padStart(9, "0")}`,
-          { note: descPages * 100 + i },
-        ));
-        return {
-          ok: true,
-          status: 200,
-          json: { messages, links: { next: `/api/v1/topics/${TOPIC}/messages?order=desc&page=${descPages + 1}` } },
-        };
-      }
+    fetchMirror: async () => {
       ascPages += 1;
       const start = (ascPages - 1) * 100;
       const messages = Array.from({ length: 100 }, (_, i) => {
@@ -743,17 +729,66 @@ test("desc pages that never reach the forward scan fail closed", async () => {
         status: 200,
         json: {
           messages,
-          links: { next: `/api/v1/topics/${TOPIC}/messages?order=asc&page=${ascPages + 1}` },
+          links: { next: `/api/v1/topics/0.0.777/messages?order=asc&page=${ascPages + 1}` },
         },
       };
     },
-  }, { topicId: TOPIC, postTs: POST_TS, payer: CREATOR });
-  assert.equal(ascPages, 10);
-  assert.equal(descPages, 3);
-  assert.equal(tail.error && tail.error.error, "mirror");
-  assert.equal(tail.error && tail.error.status, 502);
+  }, { topicId: "0.0.777", postTs: POST_TS, payer: CREATOR });
+  assert.equal(ascPages, 20);
+  assert.equal(tail.error && tail.error.error, "busy topic, try again");
+  assert.equal(tail.error && tail.error.status, 503);
   assert.equal(tail.gated, null);
   assert.deepEqual(tail.updates, []);
+});
+
+test("a gateUpdate past the first 1000 messages resolves across resumes", async () => {
+  const topic = "0.0.2500";
+  const total = 2500;
+  const tsOf = (i) => `1700001000.${String(i).padStart(9, "0")}`;
+  const seen = [];
+  const ctx = {
+    db: topicDb([]),
+    mirror: "https://mirror.test",
+    fetchMirror: async (url) => {
+      seen.push(url);
+      const mark = decodeURIComponent(String(url).match(/timestamp=gt:([^&]+)/)[1]);
+      let start = 0;
+      while (start < total && !(tsOf(start) > mark)) start += 1;
+      const messages = [];
+      const end = Math.min(start + 100, total);
+      for (let i = start; i < end; i++) {
+        const body = i === 1799
+          ? { gateUpdate: { post: POST_TS, gate: { type: "token", id: "0.0.8", min: 1 } } }
+          : { note: i };
+        messages.push(mirrorMessage(tsOf(i), body));
+      }
+      const last = end - 1;
+      const more = end < total;
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          messages,
+          links: more ? { next: `/api/v1/topics/${topic}/messages?timestamp=gt:${tsOf(last)}&order=asc&limit=100` } : {},
+        },
+      };
+    },
+  };
+  const spec = { topicId: topic, postTs: POST_TS, payer: CREATOR };
+  const first = await collectPostTail(ctx, spec);
+  assert.equal(first.error && first.error.error, "busy topic, try again");
+  assert.equal(first.error && first.error.status, 503);
+  assert.deepEqual(first.updates, []);
+  const resumed = seen.length;
+  const second = await collectPostTail(ctx, spec);
+  assert.equal(second.error, null);
+  assert.equal(second.updates.length, 1);
+  assert.equal(second.updates[0].gate.type, "token");
+  assert.equal(second.updates[0].gate.id, "0.0.8");
+  assert.equal(second.updates[0].ts, tsOf(1799));
+  assert.equal(seen.length, 25);
+  assert.equal(seen[resumed].includes("timestamp=gt:1700001000.000001999"), true);
+  assert.equal(seen[resumed].includes(POST_TS), false);
 });
 
 test("parseGateUpdate accepts public and the four gate shapes", () => {

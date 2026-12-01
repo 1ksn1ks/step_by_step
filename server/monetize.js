@@ -26,7 +26,7 @@ const HEX = /^[0-9a-fA-F]+$/;
 const HBAR_TINYBAR = 100_000_000n;
 const GATED_MIRROR_PAGE = 100;
 const GATED_MIRROR_SCAN = 1000;
-const GATED_DESC_PAGES = 3;
+const TAIL_EXTRA_PAGES = 10;
 const BUYER_TX_PAGE = 25;
 const BUYER_TX_PAGES = 4;
 const TAIL_TTL_MS = 20000;
@@ -741,25 +741,60 @@ function tailKey(topic, postTs) {
   return topic + "\0" + postTs;
 }
 
-function readTailCache(topic, postTs) {
-  if (process.env.NODE_TEST_CONTEXT) return null;
-  const hit = tailCache.get(tailKey(topic, postTs));
+function readTailEntry(topic, postTs) {
+  const key = tailKey(topic, postTs);
+  const hit = tailCache.get(key);
   if (!hit) return null;
   if (Date.now() - hit.at > TAIL_TTL_MS) {
-    tailCache.delete(tailKey(topic, postTs));
+    tailCache.delete(key);
     return null;
   }
-  return hit.messages;
+  return hit;
 }
 
-function writeTailCache(topic, postTs, messages) {
-  if (process.env.NODE_TEST_CONTEXT) return;
-  const key = tailKey(topic, postTs);
-  tailCache.set(key, { at: Date.now(), messages });
+function storeTail(key, value) {
+  tailCache.delete(key);
+  tailCache.set(key, value);
   while (tailCache.size > 200) {
     const oldest = tailCache.keys().next().value;
     tailCache.delete(oldest);
   }
+}
+
+function readTailCache(topic, postTs) {
+  if (process.env.NODE_TEST_CONTEXT) return null;
+  const hit = readTailEntry(topic, postTs);
+  if (!hit || !Array.isArray(hit.messages)) return null;
+  return hit.messages;
+}
+
+// A finished walk. Tests skip this list so they do not share one topic.
+function writeTailCache(topic, postTs, messages) {
+  const key = tailKey(topic, postTs);
+  if (process.env.NODE_TEST_CONTEXT) {
+    tailCache.delete(key);
+    return;
+  }
+  storeTail(key, { at: Date.now(), messages });
+}
+
+// Where a busy topic stopped, and the gate rows kept so far. The next
+// request continues from lastTs instead of reading the first 1000 again.
+function readTailProgress(topic, postTs) {
+  const hit = readTailEntry(topic, postTs);
+  if (!hit || !hit.progress || !hit.progress.lastTs) return null;
+  const kept = Array.isArray(hit.progress.kept) ? hit.progress.kept.slice() : [];
+  return { lastTs: hit.progress.lastTs, kept };
+}
+
+function writeTailProgress(topic, postTs, progress) {
+  storeTail(tailKey(topic, postTs), {
+    at: Date.now(),
+    progress: {
+      lastTs: progress.lastTs,
+      kept: Array.isArray(progress.kept) ? progress.kept : [],
+    },
+  });
 }
 
 // One walk of the messages after the post. Local rows are already whole
@@ -838,77 +873,54 @@ async function scanAfterPost(ctx, topic, postTs) {
   return { messages, mirrorError, unavailable: false, truncated, lastTs };
 }
 
-// A desc page reaches the forward scan when one of its rows is the forward
-// scan's last message, or older.
-function pageReaches(list, mark) {
-  for (const row of list) {
-    const ts = normalizeConsensusTs(row && row.consensus_timestamp);
-    if (!ts) continue;
-    if (ts === mark || tsAfter(mark, ts)) return true;
-  }
-  return false;
+function rememberGateRow(kept, row, postTs, payer) {
+  if (!row || !row.data) return;
+  const update = gateUpdateFields(row.data, row.ts, row.payer, postTs, payer);
+  const gated = gatedFields(row.data, row.ts, row.payer, postTs, payer);
+  if (!update && !gated) return;
+  const ts = normalizeConsensusTs(row.ts);
+  if (ts && kept.some((item) => normalizeConsensusTs(item.ts) === ts)) return;
+  kept.push(row);
 }
 
-// Newest messages after the asc cap. Chunks are assembled here too, so a
-// split gateUpdate at the head of the topic is not dropped. Paging stops
-// once a page reaches the forward scan. Three pages that never get there
-// leave a gap, so the caller fails closed the same way as a page error.
-async function scanNewestMessages(ctx, topic, postTs, forwardTs) {
+// Pages after the asc cap. Only gate rows are kept. The chunk assembler
+// still joins a split gateUpdate inside this batch. Ten pages is the work
+// for one request; a next link after that means the head is still ahead.
+async function scanForwardFrom(ctx, topic, state, postTs, payer) {
   const mirror = ctx && ctx.mirror;
-  const mark = normalizeConsensusTs(forwardTs);
-  if (!mirror || typeof ctx.fetchMirror !== "function" || !mark) {
-    return { messages: [], error: fail("mirror", 502) };
+  if (!mirror || !ctx || typeof ctx.fetchMirror !== "function" || !state.lastTs) {
+    return { error: fail("mirror", 502), done: false };
   }
   const assembler = createChunkAssembler();
-  let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${postTs}&order=desc&limit=${GATED_MIRROR_PAGE}`;
+  let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${state.lastTs}&order=asc&limit=${GATED_MIRROR_PAGE}`;
   const seen = new Set();
-  const messages = [];
   let pages = 0;
-  let overlapped = false;
-  while (url && pages < GATED_DESC_PAGES && !seen.has(url)) {
+  while (url && pages < TAIL_EXTRA_PAGES && !seen.has(url)) {
     seen.add(url);
     pages += 1;
     const page = await mirrorJson(ctx, url);
-    if (page.error) return { messages: [], error: page };
-    if (page.missing || !page.json) break;
+    if (page.error) return { error: page, done: false };
+    if (page.missing || !page.json) return { error: null, done: true };
     const list = Array.isArray(page.json.messages) ? page.json.messages : [];
+    if (!list.length) return { error: null, done: true };
+    for (const row of list) {
+      const ts = normalizeConsensusTs(row && row.consensus_timestamp);
+      if (ts) state.lastTs = ts;
+    }
     for (const item of ingestMirrorRows(assembler, topic, list)) {
       if (!item || !item.parsed || typeof item.parsed !== "object") continue;
-      messages.push({
+      rememberGateRow(state.kept, {
         data: item.parsed,
         ts: item.consensus_timestamp,
         payer: item.payer,
-      });
-    }
-    if (pageReaches(list, mark)) {
-      overlapped = true;
-      break;
+      }, postTs, payer);
     }
     const link = page.json.links && page.json.links.next;
-    url = nextMirrorUrl(mirror, link);
+    const nextUrl = nextMirrorUrl(mirror, link);
+    if (!nextUrl) return { error: null, done: true };
+    url = nextUrl;
   }
-  if (!overlapped) return { messages: [], error: fail("mirror", 502) };
-  return { messages, error: null };
-}
-
-function mergeTailMessages(base, extra) {
-  const seen = new Set();
-  const out = [];
-  for (const row of base) {
-    const ts = normalizeConsensusTs(row && row.ts);
-    if (ts) {
-      if (seen.has(ts)) continue;
-      seen.add(ts);
-    }
-    out.push(row);
-  }
-  for (const row of extra) {
-    const ts = normalizeConsensusTs(row && row.ts);
-    if (!ts || seen.has(ts)) continue;
-    seen.add(ts);
-    out.push(row);
-  }
-  return out;
+  return { error: null, done: false };
 }
 
 function sortByTs(rows) {
@@ -925,22 +937,44 @@ export async function collectPostTail(ctx, input) {
   const postTs = normalizeConsensusTs(spec.postTs);
   const payer = bareAccount(spec.payer);
   if (!topic || !postTs || !payer) return { updates: [], gated: null, error: fail("bad post") };
-  const scan = await scanAfterPost(ctx, topic, postTs);
-  if (scan.unavailable || scan.mirrorError) {
-    return { updates: [], gated: null, error: scan.mirrorError || fail("mirror", 502) };
-  }
-  let messages = scan.messages;
-  if (scan.truncated) {
-    const newest = await scanNewestMessages(ctx, topic, postTs, scan.lastTs);
-    if (newest.error) {
-      return { updates: [], gated: null, error: newest.error };
+  const saved = readTailProgress(topic, postTs);
+  let messages;
+  if (saved) {
+    const step = await scanForwardFrom(ctx, topic, saved, postTs, payer);
+    if (step.error) {
+      writeTailProgress(topic, postTs, saved);
+      return { updates: [], gated: null, error: step.error };
     }
-    const extra = [];
-    for (const row of newest.messages) {
-      if (gateUpdateFields(row.data, row.ts, row.payer, postTs, payer)) extra.push(row);
+    if (!step.done) {
+      writeTailProgress(topic, postTs, saved);
+      return { updates: [], gated: null, error: fail("busy topic, try again", 503) };
     }
-    messages = mergeTailMessages(scan.messages, extra);
+    messages = saved.kept;
     writeTailCache(topic, postTs, messages);
+  } else {
+    const scan = await scanAfterPost(ctx, topic, postTs);
+    if (scan.unavailable || scan.mirrorError) {
+      return { updates: [], gated: null, error: scan.mirrorError || fail("mirror", 502) };
+    }
+    if (!scan.truncated) {
+      messages = scan.messages;
+    } else if (!scan.lastTs) {
+      return { updates: [], gated: null, error: fail("mirror", 502) };
+    } else {
+      const state = { lastTs: scan.lastTs, kept: [] };
+      for (const row of scan.messages) rememberGateRow(state.kept, row, postTs, payer);
+      const step = await scanForwardFrom(ctx, topic, state, postTs, payer);
+      if (step.error) {
+        writeTailProgress(topic, postTs, state);
+        return { updates: [], gated: null, error: step.error };
+      }
+      if (!step.done) {
+        writeTailProgress(topic, postTs, state);
+        return { updates: [], gated: null, error: fail("busy topic, try again", 503) };
+      }
+      messages = state.kept;
+      writeTailCache(topic, postTs, messages);
+    }
   }
   let gated = null;
   const updates = [];
