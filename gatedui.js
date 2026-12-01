@@ -483,10 +483,30 @@ function mountGateEditor(row, data, labelEl) {
   });
   panel.addEventListener("click", (event) => event.stopPropagation());
 
-  import("./web3.js").then((web3) => {
-    if (bareAccount(web3.connectedAccount) !== bareAccount(data.payer)) return;
+  // Same rule on mount and on every later connect, disconnect, or switch.
+  // A closed popup is no longer in the document; drop the listener then.
+  const payer = bareAccount(data.payer);
+  const applyAccount = (account) => {
+    if (!document.contains(row) || !document.contains(edit)) {
+      document.removeEventListener("wallet-account-changed", onWalletAccount);
+      return;
+    }
+    if (bareAccount(account) !== payer) {
+      edit.hidden = true;
+      edit.style.display = "none";
+      panel.hidden = true;
+      return;
+    }
     edit.hidden = false;
     edit.style.display = "";
+  };
+  const onWalletAccount = (event) => {
+    const detail = event && event.detail;
+    applyAccount(detail ? detail.account : null);
+  };
+  document.addEventListener("wallet-account-changed", onWalletAccount);
+  import("./web3.js").then((web3) => {
+    applyAccount(web3.connectedAccount);
   }).catch(() => {});
 }
 
