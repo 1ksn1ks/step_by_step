@@ -845,6 +845,54 @@ test("a 2-chunk gateUpdate split across the scan boundary is joined", async () =
   assert.equal(seen.some((url) => url.includes("timestamp=gt:1700002000.000000999")), false);
 });
 
+test("an orphan chunk followed by a long tail finishes", async () => {
+  const topic = "0.0.1002";
+  const total = 1002;
+  const tsOf = (i) => `${1700003000 + i}.000000000`;
+  const seen = [];
+  const tail = await collectPostTail({
+    db: topicDb([]),
+    mirror: "https://mirror.test",
+    fetchMirror: async (url) => {
+      seen.push(url);
+      const mark = decodeURIComponent(String(url).match(/timestamp=gt:([^&]+)/)[1]);
+      let start = 0;
+      while (start < total && !(tsOf(start) > mark)) start += 1;
+      const end = Math.min(start + 100, total);
+      const messages = [];
+      for (let i = start; i < end; i++) {
+        messages.push(i === 0 ? {
+          consensus_timestamp: tsOf(0),
+          sequence_number: 1,
+          payer_account_id: CREATOR,
+          topic_id: topic,
+          message: Buffer.from("{\"note\":1}").toString("base64"),
+          chunk_info: {
+            initial_transaction_id: `${CREATOR}-1700003000-000000000`,
+            number: 1,
+            total: 2,
+            nonce: 0,
+            scheduled: false,
+          },
+        } : mirrorMessage(tsOf(i), { note: i }));
+      }
+      const more = end < total;
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          messages,
+          links: more ? { next: `/api/v1/topics/${topic}/messages?timestamp=gt:${tsOf(end - 1)}&order=asc&limit=100` } : {},
+        },
+      };
+    },
+  }, { topicId: topic, postTs: POST_TS, payer: CREATOR });
+  assert.equal(tail.error, null);
+  assert.deepEqual(tail.updates, []);
+  assert.equal(seen.length, 11);
+  assert.equal(new Set(seen).size, seen.length);
+});
+
 test("parseGateUpdate accepts public and the four gate shapes", () => {
   assert.equal(parseGate(markerGate({ type: "public" })).ok, false);
   assert.deepEqual(parseGateUpdate({ type: "public" }), { ok: true, type: "public" });

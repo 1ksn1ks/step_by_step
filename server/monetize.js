@@ -690,20 +690,46 @@ function tsJustBefore(ts) {
   return `${seconds.toString()}.${nanos.toString().padStart(9, "0")}`;
 }
 
-// The next batch has to read an open group from its first chunk. Kept rows
-// with the same consensus time are skipped by rememberGateRow.
-function rewindOpenChunk(assembler, topic, rows) {
+// Chunks of one submit land together. An open piece older than this, against
+// the batch's last row, will not gain its missing partners.
+const CHUNK_JOIN_NS = 180n * 1000000000n;
+
+// Rewind to just before an open group's first chunk only when that still
+// moves the scan forward. Kept rows are deduped by consensus time.
+function rewindOpenChunk(assembler, topic, rows, startTs) {
   const pending = new Set(assembler.pendingSequences(topic));
   if (!pending.size) return "";
-  let first = "";
+  const start = normalizeConsensusTs(startTs);
+  if (!start) return "";
+  const nsOf = (ts) => {
+    const [sec, nano] = ts.split(".");
+    return BigInt(sec) * 1000000000n + BigInt(nano);
+  };
+  let lastNs = null;
+  const open = [];
   for (const row of rows) {
-    const seq = Number(row && row.sequence_number);
-    if (!pending.has(seq)) continue;
     const ts = normalizeConsensusTs(row && row.consensus_timestamp);
     if (!ts) continue;
-    if (!first || tsAfter(first, ts)) first = ts;
+    const ns = nsOf(ts);
+    if (lastNs == null || ns > lastNs) lastNs = ns;
+    const seq = Number(row && row.sequence_number);
+    if (!Number.isFinite(seq) || !pending.has(seq)) continue;
+    open.push({ ts, ns });
   }
-  return first ? tsJustBefore(first) : "";
+  if (lastNs == null) return "";
+  let rewind = "";
+  let rewindNs = null;
+  for (const row of open) {
+    if (!tsAfter(row.ts, start)) continue;
+    if (lastNs - row.ns > CHUNK_JOIN_NS) continue;
+    const before = tsJustBefore(row.ts);
+    if (!before || !tsAfter(before, start)) continue;
+    if (rewindNs == null || row.ns < rewindNs) {
+      rewind = before;
+      rewindNs = row.ns;
+    }
+  }
+  return rewind;
 }
 
 function jsonValue(body) {
@@ -911,7 +937,7 @@ async function scanAfterPost(ctx, topic, postTs) {
   }
   if (mirrorError) truncated = false;
   if (truncated && assembler) {
-    const rewind = rewindOpenChunk(assembler, topic, scanned);
+    const rewind = rewindOpenChunk(assembler, topic, scanned, postTs);
     if (rewind) lastTs = rewind;
   }
   if (!mirrorError && !truncated) writeTailCache(topic, postTs, messages);
@@ -938,6 +964,7 @@ async function scanForwardFrom(ctx, topic, state, postTs, payer) {
   }
   const assembler = createChunkAssembler();
   const scanned = [];
+  const startedAt = state.lastTs;
   let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${state.lastTs}&order=asc&limit=${GATED_MIRROR_PAGE}`;
   const seen = new Set();
   let pages = 0;
@@ -967,7 +994,7 @@ async function scanForwardFrom(ctx, topic, state, postTs, payer) {
     if (!nextUrl) return { error: null, done: true };
     url = nextUrl;
   }
-  const rewind = rewindOpenChunk(assembler, topic, scanned);
+  const rewind = rewindOpenChunk(assembler, topic, scanned, startedAt);
   if (rewind) state.lastTs = rewind;
   return { error: null, done: false };
 }
