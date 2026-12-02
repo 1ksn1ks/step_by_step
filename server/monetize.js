@@ -946,7 +946,7 @@ async function scanForwardFrom(ctx, topic, state, postTs, payer) {
     pages += 1;
     const page = await mirrorJson(ctx, url);
     if (page.error) return { error: page, done: false };
-    if (page.missing || !page.json) return { error: null, done: true };
+    if (page.missing || !page.json) return { error: fail("mirror", 502), done: false };
     const list = Array.isArray(page.json.messages) ? page.json.messages : [];
     if (!list.length) return { error: null, done: true };
     for (const row of list) {
