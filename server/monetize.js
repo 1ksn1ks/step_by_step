@@ -675,6 +675,37 @@ function tsAfter(later, earlier) {
   return String(ln) > String(en);
 }
 
+// timestamp=gt: excludes the bound, so one nanosecond earlier still returns ts.
+function tsJustBefore(ts) {
+  const norm = normalizeConsensusTs(ts);
+  if (!norm) return "";
+  const [secText, nanoText] = norm.split(".");
+  let seconds = BigInt(secText);
+  let nanos = BigInt(nanoText) - 1n;
+  if (nanos < 0n) {
+    if (seconds === 0n) return "0.000000000";
+    seconds -= 1n;
+    nanos = 999999999n;
+  }
+  return `${seconds.toString()}.${nanos.toString().padStart(9, "0")}`;
+}
+
+// The next batch has to read an open group from its first chunk. Kept rows
+// with the same consensus time are skipped by rememberGateRow.
+function rewindOpenChunk(assembler, topic, rows) {
+  const pending = new Set(assembler.pendingSequences(topic));
+  if (!pending.size) return "";
+  let first = "";
+  for (const row of rows) {
+    const seq = Number(row && row.sequence_number);
+    if (!pending.has(seq)) continue;
+    const ts = normalizeConsensusTs(row && row.consensus_timestamp);
+    if (!ts) continue;
+    if (!first || tsAfter(first, ts)) first = ts;
+  }
+  return first ? tsJustBefore(first) : "";
+}
+
 function jsonValue(body) {
   if (typeof body === "string") {
     try {
@@ -832,8 +863,10 @@ async function scanAfterPost(ctx, topic, postTs) {
   let mirrorError = null;
   let truncated = false;
   let lastTs = "";
+  let assembler = null;
+  const scanned = [];
   if (hasMirror) {
-    const assembler = createChunkAssembler();
+    assembler = createChunkAssembler();
     let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${postTs}&order=asc&limit=${GATED_MIRROR_PAGE}`;
     const seen = new Set();
     let count = 0;
@@ -855,6 +888,7 @@ async function scanAfterPost(ctx, topic, postTs) {
         }
         count += 1;
         take.push(row);
+        scanned.push(row);
         const ts = normalizeConsensusTs(row && row.consensus_timestamp);
         if (ts) lastTs = ts;
       }
@@ -876,6 +910,10 @@ async function scanAfterPost(ctx, topic, postTs) {
     }
   }
   if (mirrorError) truncated = false;
+  if (truncated && assembler) {
+    const rewind = rewindOpenChunk(assembler, topic, scanned);
+    if (rewind) lastTs = rewind;
+  }
   if (!mirrorError && !truncated) writeTailCache(topic, postTs, messages);
   return { messages, mirrorError, unavailable: false, truncated, lastTs };
 }
@@ -899,6 +937,7 @@ async function scanForwardFrom(ctx, topic, state, postTs, payer) {
     return { error: fail("mirror", 502), done: false };
   }
   const assembler = createChunkAssembler();
+  const scanned = [];
   let url = `${mirror}/api/v1/topics/${encodeURIComponent(topic)}/messages?timestamp=gt:${state.lastTs}&order=asc&limit=${GATED_MIRROR_PAGE}`;
   const seen = new Set();
   let pages = 0;
@@ -911,6 +950,7 @@ async function scanForwardFrom(ctx, topic, state, postTs, payer) {
     const list = Array.isArray(page.json.messages) ? page.json.messages : [];
     if (!list.length) return { error: null, done: true };
     for (const row of list) {
+      scanned.push(row);
       const ts = normalizeConsensusTs(row && row.consensus_timestamp);
       if (ts) state.lastTs = ts;
     }
@@ -927,6 +967,8 @@ async function scanForwardFrom(ctx, topic, state, postTs, payer) {
     if (!nextUrl) return { error: null, done: true };
     url = nextUrl;
   }
+  const rewind = rewindOpenChunk(assembler, topic, scanned);
+  if (rewind) state.lastTs = rewind;
   return { error: null, done: false };
 }
 
@@ -968,6 +1010,7 @@ export async function collectPostTail(ctx, input) {
     } else if (!scan.lastTs) {
       return { updates: [], gated: null, error: fail("mirror", 502) };
     } else {
+      // scan.lastTs is just before an open chunk group when the cap cut one.
       const state = { lastTs: scan.lastTs, kept: [] };
       for (const row of scan.messages) rememberGateRow(state.kept, row, postTs, payer);
       const step = await scanForwardFrom(ctx, topic, state, postTs, payer);

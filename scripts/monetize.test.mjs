@@ -791,6 +791,60 @@ test("a gateUpdate past the first 1000 messages resolves across resumes", async 
   assert.equal(seen[resumed].includes(POST_TS), false);
 });
 
+test("a 2-chunk gateUpdate split across the scan boundary is joined", async () => {
+  const topic = "0.0.1001";
+  const total = 1001;
+  const tsOf = (i) => `1700002000.${String(i).padStart(9, "0")}`;
+  const text = JSON.stringify({ gateUpdate: { post: POST_TS, gate: { type: "token", id: "0.0.8", min: 1 } } });
+  const bytes = Buffer.from(text);
+  const mid = Math.floor(bytes.length / 2);
+  const slices = [bytes.subarray(0, mid), bytes.subarray(mid)];
+  const seen = [];
+  const chunk = (i) => ({
+    consensus_timestamp: tsOf(i),
+    sequence_number: i + 1,
+    payer_account_id: CREATOR,
+    topic_id: topic,
+    message: Buffer.from(slices[i === 999 ? 0 : 1]).toString("base64"),
+    chunk_info: {
+      initial_transaction_id: `${CREATOR}-1700000003-000000001`,
+      number: i === 999 ? 1 : 2,
+      total: 2,
+      nonce: 0,
+      scheduled: false,
+    },
+  });
+  const found = await findGateUpdate({
+    db: topicDb([]),
+    mirror: "https://mirror.test",
+    fetchMirror: async (url) => {
+      seen.push(url);
+      const mark = decodeURIComponent(String(url).match(/timestamp=gt:([^&]+)/)[1]);
+      let start = 0;
+      while (start < total && !(tsOf(start) > mark)) start += 1;
+      const end = Math.min(start + 100, total);
+      const messages = [];
+      for (let i = start; i < end; i++) {
+        messages.push(i === 999 || i === 1000 ? chunk(i) : mirrorMessage(tsOf(i), { note: i }));
+      }
+      const more = end < total;
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          messages,
+          links: more ? { next: `/api/v1/topics/${topic}/messages?timestamp=gt:${tsOf(end - 1)}&order=asc&limit=100` } : {},
+        },
+      };
+    },
+  }, { topicId: topic, postTs: POST_TS, payer: CREATOR });
+  assert.equal(found && found.gate && found.gate.type, "token");
+  assert.equal(found.gate.id, "0.0.8");
+  assert.equal(found.ts, tsOf(999));
+  assert.equal(seen.some((url) => url.includes("timestamp=gt:1700002000.000000998")), true);
+  assert.equal(seen.some((url) => url.includes("timestamp=gt:1700002000.000000999")), false);
+});
+
 test("parseGateUpdate accepts public and the four gate shapes", () => {
   assert.equal(parseGate(markerGate({ type: "public" })).ok, false);
   assert.deepEqual(parseGateUpdate({ type: "public" }), { ok: true, type: "public" });
