@@ -30,7 +30,7 @@ const TAIL_EXTRA_PAGES = 10;
 const BUYER_TX_PAGE = 25;
 const BUYER_TX_PAGES = 4;
 const TAIL_TTL_MS = 20000;
-// Busy-topic progress and a finished walk. Long enough for the next unlock.
+// Busy-topic progress, and a finished walk that resumed one.
 const TAIL_STORE_TTL_MS = 5 * 60 * 1000;
 const RECEIPT_TTL_MS = 20000;
 const RECEIPT_KEY = /^receipts\/\d+\.\d+\.\d+\/\d{1,16}\.\d{9}\/\d+\.\d+\.\d+\.json$/;
@@ -801,7 +801,7 @@ function tailKey(topic, postTs) {
 }
 
 function tailEntryTtl(hit) {
-  if (hit && (hit.progress || Array.isArray(hit.messages))) return TAIL_STORE_TTL_MS;
+  if (hit && (hit.progress || hit.busy)) return TAIL_STORE_TTL_MS;
   return TAIL_TTL_MS;
 }
 
@@ -833,13 +833,16 @@ function readTailCache(topic, postTs) {
 }
 
 // A finished walk. Tests skip this list so they do not share one topic.
-function writeTailCache(topic, postTs, messages) {
+// busy marks a walk that finished after a resumed busy-topic scan.
+function writeTailCache(topic, postTs, messages, busy) {
   const key = tailKey(topic, postTs);
   if (process.env.NODE_TEST_CONTEXT) {
     tailCache.delete(key);
     return;
   }
-  storeTail(key, { at: Date.now(), messages });
+  const entry = { at: Date.now(), messages };
+  if (busy) entry.busy = true;
+  storeTail(key, entry);
 }
 
 // Where a busy topic stopped, and the gate rows kept so far. The next
@@ -1026,7 +1029,7 @@ export async function collectPostTail(ctx, input) {
       return { updates: [], gated: null, error: fail("busy topic, try again", 503) };
     }
     messages = saved.kept;
-    writeTailCache(topic, postTs, messages);
+    writeTailCache(topic, postTs, messages, true);
   } else {
     const scan = await scanAfterPost(ctx, topic, postTs);
     if (scan.unavailable || scan.mirrorError) {
@@ -1050,7 +1053,7 @@ export async function collectPostTail(ctx, input) {
         return { updates: [], gated: null, error: fail("busy topic, try again", 503) };
       }
       messages = state.kept;
-      writeTailCache(topic, postTs, messages);
+      writeTailCache(topic, postTs, messages, true);
     }
   }
   let gated = null;
