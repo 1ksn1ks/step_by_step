@@ -30,6 +30,8 @@ const TAIL_EXTRA_PAGES = 10;
 const BUYER_TX_PAGE = 25;
 const BUYER_TX_PAGES = 4;
 const TAIL_TTL_MS = 20000;
+// Busy-topic progress and a finished walk. Long enough for the next unlock.
+const TAIL_STORE_TTL_MS = 5 * 60 * 1000;
 const RECEIPT_TTL_MS = 20000;
 const RECEIPT_KEY = /^receipts\/\d+\.\d+\.\d+\/\d{1,16}\.\d{9}\/\d+\.\d+\.\d+\.json$/;
 // Tests reuse one topic and post timestamp with different mirrors.
@@ -741,11 +743,16 @@ function tailKey(topic, postTs) {
   return topic + "\0" + postTs;
 }
 
+function tailEntryTtl(hit) {
+  if (hit && (hit.progress || Array.isArray(hit.messages))) return TAIL_STORE_TTL_MS;
+  return TAIL_TTL_MS;
+}
+
 function readTailEntry(topic, postTs) {
   const key = tailKey(topic, postTs);
   const hit = tailCache.get(key);
   if (!hit) return null;
-  if (Date.now() - hit.at > TAIL_TTL_MS) {
+  if (Date.now() - hit.at > tailEntryTtl(hit)) {
     tailCache.delete(key);
     return null;
   }

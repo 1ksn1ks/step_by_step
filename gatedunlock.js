@@ -5,6 +5,44 @@ import { bareAccount, normalizeConsensusTs } from "./donationmath.js";
 import { monetizeOn, readPaidQuote } from "./gatedpost.js";
 
 const pending = new Map();
+const BUSY_TOPIC = "busy topic, try again";
+const BUSY_RETRY_MS = 1500;
+const BUSY_RETRIES = 4;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function busyTopicMessage(value) {
+  if (!value || typeof value !== "object") return "";
+  if (typeof value.error === "string" && value.error) return value.error;
+  return typeof value.message === "string" ? value.message : "";
+}
+
+function isBusyTopic(value) {
+  return !!value && value.status === 503 && busyTopicMessage(value) === BUSY_TOPIC;
+}
+
+// The topic is still walking. Ask again. This is not a missed payment.
+async function withBusyRetry(run) {
+  for (let attempt = 0; ; attempt += 1) {
+    let result;
+    try {
+      result = await run();
+    } catch (err) {
+      if (!isBusyTopic(err) || attempt >= BUSY_RETRIES) throw err;
+      await sleep(BUSY_RETRY_MS);
+      continue;
+    }
+    if (!isBusyTopic(result)) return result;
+    if (attempt >= BUSY_RETRIES) {
+      const err = new Error(BUSY_TOPIC);
+      err.status = 503;
+      throw err;
+    }
+    await sleep(BUSY_RETRY_MS);
+  }
+}
 
 const CLEAR_PAYMENT = new Set([
   "wrong memo",
@@ -50,16 +88,16 @@ export async function unlockGatedPost(args = {}) {
   const postTs = normalizeConsensusTs(args.postTs);
   const buyer = bareAccount(ports.account);
   if (!topic || !postTs || !buyer) throw new Error("bad account");
-  const access = await ports.fetchAccess({ topicId: topic, postTs, anchor: args.anchor });
+  const access = await withBusyRetry(() => ports.fetchAccess({ topicId: topic, postTs, anchor: args.anchor }));
   if (access && access.ok) {
-    return ports.postUnlock({ topicId: topic, postTs, anchor: args.anchor });
+    return withBusyRetry(() => ports.postUnlock({ topicId: topic, postTs, anchor: args.anchor }));
   }
   if (!access || (access.status !== 402 && access.status !== 403)) throw new Error("payment required");
   const key = pendingKey(buyer, topic, postTs);
   const existing = pending.get(key);
   if (existing) {
     try {
-      return await ports.postUnlock({ topicId: topic, postTs, txId: existing, anchor: args.anchor });
+      return await withBusyRetry(() => ports.postUnlock({ topicId: topic, postTs, txId: existing, anchor: args.anchor }));
     } catch (err) {
       if (paymentCannotSucceed(err)) pending.delete(key);
       throw err;
@@ -69,7 +107,7 @@ export async function unlockGatedPost(args = {}) {
   // A 403 means paid is off. The old payment can still open the file. A miss
   // stays that access error and does not start a transfer.
   try {
-    return await ports.postUnlock({ topicId: topic, postTs, anchor: args.anchor });
+    return await withBusyRetry(() => ports.postUnlock({ topicId: topic, postTs, anchor: args.anchor }));
   } catch (err) {
     const message = err && typeof err.message === "string" ? err.message : "";
     const paymentRequired = message === "payment required" || (err && err.status === 402);
@@ -87,7 +125,7 @@ export async function unlockGatedPost(args = {}) {
   });
   pending.set(key, txId);
   try {
-    return await ports.postUnlock({ topicId: topic, postTs, txId, anchor: args.anchor });
+    return await withBusyRetry(() => ports.postUnlock({ topicId: topic, postTs, txId, anchor: args.anchor }));
   } catch (err) {
     if (paymentCannotSucceed(err)) pending.delete(key);
     throw err;
