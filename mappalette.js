@@ -118,7 +118,7 @@ export const PALETTES = [
   {
     name: "Sage",
     paint: sagePaint,
-    credit: 'Sage colors after <a href="https://world.nenaj.at/" target="_blank" rel="noopener">nenaj.at</a> / <a href="https://tiny.london/" target="_blank" rel="noopener">tiny.london</a>',
+    credit: 'Sage colors from <a href="https://world.nenaj.at/" target="_blank" rel="noopener">world.nenaj.at</a>',
   },
 ];
 
