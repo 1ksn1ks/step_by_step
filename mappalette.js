@@ -91,10 +91,7 @@ function sagePaint(layer) {
   if (type === "line" && sourceLayer === "transportation") {
     if (only(classes, RAIL)) return [["line-color", "#8D98AA"]];
     if (only(classes, MAJOR)) return [["line-color", casing ? "#C9C2A6" : "#E8E2C8"]];
-    if (only(classes, MID)) {
-      if (casing) return null;
-      return [["line-color", "#E6E6E2"]];
-    }
+    if (only(classes, MID)) return [["line-color", casing ? "#C4C8CE" : "#E6E6E2"]];
     if (only(classes, MINOR)) return [["line-color", casing ? "#C4C8CE" : "#D9DCE0"]];
     // A ramp layer with no class is painted on top of the classed roads.
     if (!classes.size) return [["line-color", casing ? "#C9C2A6" : "#E8E2C8"]];
@@ -129,9 +126,9 @@ function readName() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (PALETTES.some((palette) => palette.name === saved)) return saved;
   } catch {
-    // Storage can be blocked. Classic is the default.
+    // Storage can be blocked. Sage is the default.
   }
-  return PALETTES[0].name;
+  return "Sage";
 }
 
 function clonePaint(value) {
@@ -143,12 +140,17 @@ function clonePaint(value) {
   }
 }
 
+function styleNotReady(err) {
+  return !!(err && typeof err.message === "string" && err.message.indexOf("not done loading") !== -1);
+}
+
 function remember(id, prop) {
   const key = id + "\0" + prop;
   if (originals.has(key)) return;
   try {
     originals.set(key, clonePaint(map.getPaintProperty(id, prop)));
-  } catch {
+  } catch (err) {
+    if (styleNotReady(err)) throw err;
     originals.set(key, undefined);
   }
 }
@@ -162,38 +164,54 @@ function restoreOriginals() {
     if (!map.getLayer(id)) continue;
     try {
       map.setPaintProperty(id, prop, value);
-    } catch {
-      // The layer left with the style. Skip it.
+    } catch (err) {
+      if (styleNotReady(err)) throw err;
     }
   }
 }
 
-function applyPalette(name) {
-  if (!map.isStyleLoaded()) return;
-  const style = map.getStyle();
-  const layers = style && Array.isArray(style.layers) ? style.layers : [];
-  const palette = PALETTES.find((item) => item.name === name) || PALETTES[0];
-  if (!palette.paint) {
-    restoreOriginals();
-    return;
-  }
-  for (const layer of layers) {
-    if (!layer || !layer.id || !map.getLayer(layer.id)) continue;
-    let pairs = null;
-    try {
-      pairs = palette.paint(layer);
-    } catch {
-      pairs = null;
+// One idle retry if this call threw because the style was not ready yet.
+let idleRetryArmed = false;
+
+function armIdleRetry() {
+  if (idleRetryArmed) return;
+  idleRetryArmed = true;
+  map.once("idle", () => {
+    idleRetryArmed = false;
+    applyPalette(currentName, true);
+  });
+}
+
+function applyPalette(name, retried) {
+  try {
+    const style = map.getStyle();
+    const layers = style && Array.isArray(style.layers) ? style.layers : [];
+    if (!layers.length) return;
+    const palette = PALETTES.find((item) => item.name === name) || PALETTES[0];
+    if (!palette.paint) {
+      restoreOriginals();
+      return;
     }
-    if (!pairs) continue;
-    for (const [prop, value] of pairs) {
-      remember(layer.id, prop);
+    for (const layer of layers) {
+      if (!layer || !layer.id || !map.getLayer(layer.id)) continue;
+      let pairs = null;
       try {
-        map.setPaintProperty(layer.id, prop, value);
+        pairs = palette.paint(layer);
       } catch {
-        // A missing property stays as the style drew it.
+        pairs = null;
+      }
+      if (!pairs) continue;
+      for (const [prop, value] of pairs) {
+        remember(layer.id, prop);
+        try {
+          map.setPaintProperty(layer.id, prop, value);
+        } catch (err) {
+          if (styleNotReady(err)) throw err;
+        }
       }
     }
+  } catch {
+    if (!retried) armIdleRetry();
   }
 }
 
@@ -231,4 +249,7 @@ showName(currentName);
 map.on("style.load", () => {
   applyPalette(currentName);
 });
-if (map.isStyleLoaded()) applyPalette(currentName);
+map.on("load", () => {
+  applyPalette(currentName);
+});
+applyPalette(currentName);
