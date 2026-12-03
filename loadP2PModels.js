@@ -1181,7 +1181,9 @@ export function loadDayNight() {
         float t = clamp((uFade - el) / (2.0 * uFade), 0.0, 1.0); // 0 = full day, 1 = full night
         t = mix(t, 1.0, uNightOnly); // dark mode: no light, so no fade — full night everywhere
         float d = t * t * (3.0 - 2.0 * t); // smoothstep — imperceptibly gradual, no visible edge
-        gl_FragColor = vec4(0.0, 0.0, 0.102, d * uOpacity); // #00001a
+        // One 8-bit step of hash dither, so the fade does not band on dark water.
+        float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+        gl_FragColor = vec4(0.0, 0.0, 0.102, clamp(d * uOpacity + noise * (1.0 / 255.0), 0.0, 1.0)); // #00001a
       }`
   });
   const dayNightMesh = new THREE.Mesh(new THREE.SphereGeometry(1.001, 96, 48), dayNightMat);
@@ -1217,7 +1219,8 @@ export function loadDayNight() {
       uniform vec3 uColor;
       uniform float uOpacity;
       void main() {
-        gl_FragColor = vec4(uColor, uOpacity);
+        float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+        gl_FragColor = vec4(uColor, clamp(uOpacity + noise * (1.0 / 255.0), 0.0, 1.0));
       }`
   });
   const tintMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), tintMat);
