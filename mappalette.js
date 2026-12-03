@@ -115,7 +115,11 @@ function sagePaint(layer) {
 
 export const PALETTES = [
   { name: "Classic", paint: null },
-  { name: "Sage", paint: sagePaint },
+  {
+    name: "Sage",
+    paint: sagePaint,
+    credit: 'Sage colors after <a href="https://world.nenaj.at/" target="_blank" rel="noopener">nenaj.at</a> / <a href="https://tiny.london/" target="_blank" rel="noopener">tiny.london</a>',
+  },
 ];
 
 const STORAGE_KEY = "mapPalette";
@@ -182,12 +186,75 @@ function armIdleRetry() {
   });
 }
 
+// Sage's credit rides on one source the attribution control already reads.
+// Classic puts that source's own text back, so the style credits stay as they were.
+let creditSourceId = "";
+
+function creditSource() {
+  if (creditSourceId) {
+    try {
+      const pinned = map.getSource(creditSourceId);
+      if (pinned) return pinned;
+    } catch {
+      creditSourceId = "";
+    }
+  }
+  const managers = map.style && map.style.tileManagers;
+  if (!managers) return null;
+  const preferred = managers.openmaptiles;
+  const manager = (preferred && (preferred.used || preferred.usedForTerrain) && preferred)
+    || Object.values(managers).find((item) => item && (item.used || item.usedForTerrain));
+  const chosen = manager || preferred;
+  if (!chosen || typeof chosen.getSource !== "function") return null;
+  const source = chosen.getSource();
+  if (!source) return null;
+  creditSourceId = chosen.id || "openmaptiles";
+  return source;
+}
+
+function stripCredits(text) {
+  let out = text || "";
+  for (const palette of PALETTES) {
+    if (!palette.credit || !out.includes(palette.credit)) continue;
+    const at = out.indexOf(palette.credit);
+    const before = out.slice(0, at).replace(/\s*\|\s*$/, "");
+    const after = out.slice(at + palette.credit.length).replace(/^\s*\|\s*/, "");
+    out = [before, after].filter(Boolean).join(" | ");
+  }
+  return out;
+}
+
+function refreshAttribution() {
+  const controls = map._controls;
+  if (!controls) return;
+  for (const control of controls) {
+    if (control && typeof control._updateAttributions === "function") {
+      control._updateAttributions();
+    }
+  }
+}
+
+function showCredit(credit) {
+  let source = null;
+  try {
+    source = creditSource();
+  } catch {
+    return;
+  }
+  if (!source) return;
+  const base = stripCredits(typeof source.attribution === "string" ? source.attribution : "");
+  const next = credit ? (base ? base + " | " + credit : credit) : base;
+  if ((source.attribution || "") !== next) source.attribution = next;
+  refreshAttribution();
+}
+
 function applyPalette(name, retried) {
+  const palette = PALETTES.find((item) => item.name === name) || PALETTES[0];
+  showCredit(palette.credit);
   try {
     const style = map.getStyle();
     const layers = style && Array.isArray(style.layers) ? style.layers : [];
     if (!layers.length) return;
-    const palette = PALETTES.find((item) => item.name === name) || PALETTES[0];
     if (!palette.paint) {
       restoreOriginals();
       return;
@@ -251,5 +318,10 @@ map.on("style.load", () => {
 });
 map.on("load", () => {
   applyPalette(currentName);
+});
+map.on("sourcedata", (event) => {
+  if (!event || event.sourceDataType !== "metadata") return;
+  const palette = PALETTES.find((item) => item.name === currentName) || PALETTES[0];
+  showCredit(palette.credit);
 });
 applyPalette(currentName);
