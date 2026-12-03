@@ -70,7 +70,7 @@ function sagePaint(layer) {
   const casing = typeof layer.id === "string" && layer.id.includes("casing");
 
   if (type === "background") return [["background-color", "#82A38D"]];
-  if (type === "raster" && layer.source === "ne2_shaded") return [["raster-opacity", 0.25]];
+  if (type === "raster" && layer.source === "ne2_shaded") return [["raster-opacity", 0.1]];
 
   if (type === "fill" && sourceLayer === "park") return [["fill-color", "#8AAE94"]];
   if (type === "fill" && (sourceLayer === "landcover" || sourceLayer === "landuse")) {
