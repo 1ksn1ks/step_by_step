@@ -1,4 +1,5 @@
 import { map } from './map.js';
+import { parseHash } from './appurl.js';
 import { visibleBottom } from './keyboardlayout.js';
 import { appAlreadyInstalled, runInstallPrompt, canPromptInstall, installPromptPending, installSteps } from './installapp.js';
 import { createInstallChoice } from './installchoice.js';
@@ -673,14 +674,15 @@ function build() {
 }
 
 // Open in app from the notification app lands on ?place=marker|polygon.
-// That visit is here to see a pin, so the coordinates/drawing intro stays off.
+// A shared #map link is here for that camera. Either way the intro stays off.
 function openedFromNotification() {
   try {
     const kind = new URL(window.location.href).searchParams.get('place');
-    return kind === 'marker' || kind === 'polygon';
+    if (kind === 'marker' || kind === 'polygon') return true;
   } catch {
-    return false;
+    /* a bad URL still checks the hash */
   }
+  return !!parseHash(window.location.hash).map;
 }
 
 // Back closes the prompt; Forward has nothing cheap to bring back (it is

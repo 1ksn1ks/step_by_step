@@ -1,6 +1,9 @@
 import maplibregl from 'maplibre-gl';
 import { forgetProfileTree, watchProfileTree } from './markertilt.js';
 import { screenCorner } from './screencorners.js';
+import { geojson, polygons } from './letall.js';
+import { placePoint } from './placeurl.js';
+import { clearPlaceQuery, setPlaceQuery } from './appurl.js';
 
 // Animate popup close: play the shrink+fade (.closing class, popupOut keyframes
 // in style.css), then let MapLibre actually remove the popup.
@@ -30,6 +33,75 @@ function popupLayerData(popup) {
     created: ds.viewCreated || '',
     at: lngLat ? [lngLat.lng, lngLat.lat] : null,
   };
+}
+
+// The open card is the node stored on the feature, so the query uses the
+// same payer, n, and at that readPlace matches. A live card with no feature
+// falls back to the sheet's topic and the media key's number.
+function placeFromPopup(popup) {
+  const el = typeof popup.getElement === 'function' ? popup.getElement() : null;
+  const card = el && el.querySelector ? el.querySelector('.popup-sheet') : null;
+  if (!card || (card.closest && card.closest('#feed-layout'))) return null;
+  const feature = geojson.features.find((item) => item.properties && item.properties.message === card);
+  if (feature) {
+    return {
+      kind: 'marker',
+      topic: feature.topicId || '',
+      payer: feature.payer || '',
+      number: feature.msgNumber,
+      at: placePoint('marker', feature.geometry && feature.geometry.coordinates),
+    };
+  }
+  const polygon = polygons.find((item) => item.description === card);
+  if (polygon) {
+    return {
+      kind: 'polygon',
+      topic: polygon.topicId || '',
+      payer: polygon.payer || '',
+      number: polygon.msgNumber,
+      at: placePoint('polygon', polygon.coordinates),
+    };
+  }
+  const ds = card.dataset || {};
+  if (!ds.viewTopic) return null;
+  let number = '';
+  const media = card.querySelector('[data-media-key]');
+  const key = media && media.dataset.mediaKey;
+  const match = key && /^(?:m|p):[^:]+:[^:]+:.+:([^:]+)$/.exec(key);
+  if (match) number = match[1];
+  const lngLat = typeof popup.getLngLat === 'function' ? popup.getLngLat() : null;
+  const polygonCard = card.querySelector && card.querySelector('[id^="polygon-comments-"]');
+  return {
+    kind: polygonCard ? 'polygon' : 'marker',
+    topic: ds.viewTopic || '',
+    payer: ds.popupPayer || '',
+    number,
+    at: lngLat ? placePoint('marker', [lngLat.lng, lngLat.lat]) : '',
+  };
+}
+
+function rememberPlace(popup) {
+  const place = placeFromPopup(popup);
+  if (place) setPlaceQuery(place);
+}
+
+// Close and the next open land in one turn when a post replaces another.
+// The clear waits a frame so the new post's query is the one that stays.
+// The draw form keeps its own .popup-sheet on the page. Only a sheet inside
+// the map is an open post.
+function mapPostOpen() {
+  const mapEl = document.getElementById('map');
+  return !!(mapEl && mapEl.querySelector('.maplibregl-popup .popup-sheet'));
+}
+
+let placeClear = 0;
+function forgetPlaceSoon() {
+  if (placeClear) cancelAnimationFrame(placeClear);
+  placeClear = requestAnimationFrame(() => {
+    placeClear = 0;
+    if (mapPostOpen()) return;
+    clearPlaceQuery();
+  });
 }
 
 function startClose(popup, original) {
@@ -64,12 +136,14 @@ function Popup(options) {
   const nativeRemove = popup.remove;
   popup.remove = () => {
     releasePopupFaces(popup);
+    forgetPlaceSoon();
     if (window.layerPopupClosed) window.layerPopupClosed(popup);
     return nativeRemove();
   };
   // Back/Forward (historyLayers.js): every popup close — the ×, a map
   // tap, a bulk close — goes through this event.
   popup.on('close', () => {
+    forgetPlaceSoon();
     if (window.layerPopupClosed) window.layerPopupClosed(popup);
   });
   return popup;
@@ -242,6 +316,7 @@ maplibregl.Popup.prototype.setDOMContent = function (node) {
   // live-marker walk) refreshes the saved history data.
   if (window.layerPopupOpened && this.isOpen && this.isOpen()) {
     window.layerPopupOpened(this, popupLayerData(this));
+    rememberPlace(this);
   }
   return result;
 };
@@ -259,6 +334,7 @@ maplibregl.Popup.prototype.addTo = function (map) {
   if (el && el.querySelector) {
     if (window.layerPopupOpened && el.querySelector('.popup-sheet')) {
       window.layerPopupOpened(this, popupLayerData(this));
+      rememberPlace(this);
     }
   }
   return result;

@@ -2,6 +2,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { load3dModels, loadDayNight } from './loadP2PModels.js';
 import maplibregl from 'maplibre-gl';
 import { toast } from './toast';
+import { parseHash, writeMapCamera } from './appurl.js';
 
 // OpenFreeMap Liberty layers held back on the zoomed-out globe.
 // The number is the zoom where that layer first appears. Casing and fill
@@ -85,6 +86,68 @@ export const map = new maplibregl.Map({
       name: "globe",
     },
   });
+
+  // #map=zoom/lat/lng/bearing/pitch follows the camera. A shared link is
+  // applied with jumpTo, and nothing is written until that camera (or the
+  // post fly, when ?place= is also present) has left the default view.
+  // ?place= still opens the post; this does not fly over it.
+  const linkedMap = parseHash(window.location.hash).map;
+  const linkedPlace = (() => {
+    try {
+      const place = new URL(window.location.href).searchParams.get('place');
+      return place === 'marker' || place === 'polygon';
+    } catch (err) {
+      return false;
+    }
+  })();
+
+  function cameraNow() {
+    const center = map.getCenter();
+    return {
+      zoom: map.getZoom(),
+      lat: center.lat,
+      lng: center.lng,
+      bearing: map.getBearing(),
+      pitch: map.getPitch(),
+    };
+  }
+
+  function stillDefault() {
+    const camera = cameraNow();
+    return Math.abs(camera.lng + 172) < 1e-6
+      && Math.abs(camera.lat + 19) < 1e-6
+      && Math.abs(camera.zoom) < 1e-6
+      && Math.abs(camera.bearing) < 1e-6
+      && Math.abs(camera.pitch) < 1e-6;
+  }
+
+  let mapUrlReady = !(linkedMap || linkedPlace);
+  let mapUrlTimer = 0;
+  function queueMapUrl() {
+    clearTimeout(mapUrlTimer);
+    mapUrlTimer = setTimeout(() => writeMapCamera(cameraNow()), 400);
+  }
+  map.on('moveend', () => {
+    if (!mapUrlReady) {
+      if (linkedMap && stillDefault()) return;
+      mapUrlReady = true;
+    }
+    queueMapUrl();
+  });
+  // Back restores an older address. Write the camera onto that entry once
+  // the history module has finished, without pushing another one.
+  window.addEventListener('popstate', () => {
+    if (mapUrlReady) queueMapUrl();
+  });
+  if (linkedMap && !linkedPlace) {
+    mapUrlReady = true;
+    map.jumpTo({
+      center: [linkedMap.lng, linkedMap.lat],
+      zoom: linkedMap.zoom,
+      bearing: linkedMap.bearing,
+      pitch: linkedMap.pitch,
+    });
+  }
 
   map.on("style.load", async () => {
     map.setProjection({

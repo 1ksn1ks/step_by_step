@@ -4,6 +4,7 @@ import { toast } from './toast';
 import { loadedDomains } from './loaddomains';
 import { map } from './map.js';
 import { cancelAnimateMapTo } from './animatemapto.js';
+import { parseHash } from './appurl.js';
 
 document.getElementById("submit-button-Set_Initial_XYZ").addEventListener("click", async () => {
   try {
@@ -61,16 +62,17 @@ document.getElementById("submit-button-Set_Initial_XYZ").addEventListener("click
 function openedFromPlaceLink() {
   try {
     const place = new URL(window.location.href).searchParams.get('place');
-    return place === 'marker' || place === 'polygon';
+    if (place === 'marker' || place === 'polygon') return true;
   } catch (err) {
-    return false;
+    /* a bad URL still checks the hash */
   }
+  return !!parseHash(window.location.hash).map;
 }
 
 // Last setInitialXYZ message wins; if the topic has admins (memo entries
 // starting with 0.0.), only admin messages count, otherwise any payer's
 // message counts. Animates the globe to the stored lng/lat/zoom.
-// A notification link names an exact pin, so the saved view stays put.
+// A notification link or a shared #map link already names the view.
 export function applyInitialXYZ(messages, topicAdmin) {
   if (openedFromPlaceLink()) return;
   let target = null;

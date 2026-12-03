@@ -17,6 +17,7 @@ import { activePolygonPopups } from './polygons.js';
 import { animateMapTo, cancelAnimateMapTo } from './animatemapto.js';
 import { popupSideFor } from './popupside.js';
 import { MARKER_ZOOM } from './openplace.js';
+import { parseHash, writeFeed } from './appurl.js';
 import { ringCenter, zoomForPolygon } from './polygonframe.js';
 import { CloseALL, changePopupState, popIsOpen, expandTopicChat, expandEncryptedChat, withE2eeWebNotice, prepareLoadColumnForFeed } from './cssLogic.js';
 import { closeDrawAnchor, openDrawColumn } from './drawhere.js';
@@ -6473,6 +6474,7 @@ function applyFeed(on) {
       if (feedTab !== want) selectTab(want);
     }
     syncFeedMapBack();
+    queueMicrotask(() => writeFeed(true));
     return;
   }
   peek = false;
@@ -6485,6 +6487,7 @@ function applyFeed(on) {
   if (!(wasCovering && playFeedMotion('out'))) syncCover();
   unbindStreams();
   syncFeedMapBack();
+  queueMicrotask(() => writeFeed(false));
 }
 
 if (window.defineLayer) {
@@ -10994,7 +10997,8 @@ scroller.addEventListener('touchcancel', () => {
 
 paintToggle(false);
 applyFeedChrome();
-if (savedMode() === 'feed') applyFeed(true);
+// #feed reopens the feed. A hash with no feed leaves the saved mode alone.
+if (parseHash(window.location.hash).feed || savedMode() === 'feed') applyFeed(true);
 const feedLink = linkInfo();
 if (feedLink && typeof feedLink.addEventListener === 'function') {
   feedLink.addEventListener('change', syncFeedVideos);

@@ -1,0 +1,92 @@
+// The address bar follows the current view. Camera and feed live in the
+// hash (#feed&map=zoom/lat/lng/bearing/pitch). An open post uses the same
+// query placeUrl() builds (place, topic, payer, n, at). The path is the
+// topic and is never rewritten. replaceState only — historyLayers.js owns
+// Back and reads history.state, so that state is always passed through.
+
+export function parseHash(hash) {
+  const raw = String(hash == null ? location.hash : hash).replace(/^#/, '');
+  if (!raw) return { feed: false, map: null };
+  const parts = raw.split('&');
+  const feed = parts.includes('feed');
+  const mapPart = parts.find((part) => part.startsWith('map='));
+  if (!mapPart) return { feed, map: null };
+  const bits = mapPart.slice(4).split('/');
+  if (bits.length < 5) return { feed, map: null };
+  const zoom = Number(bits[0]);
+  const lat = Number(bits[1]);
+  const lng = Number(bits[2]);
+  const bearing = Number(bits[3]);
+  const pitch = Number(bits[4]);
+  if (![zoom, lat, lng, bearing, pitch].every(Number.isFinite)) return { feed, map: null };
+  return { feed, map: { zoom, lat, lng, bearing, pitch } };
+}
+
+export function buildHash({ map, feed } = {}) {
+  const parts = [];
+  if (feed) parts.push('feed');
+  if (map && [map.zoom, map.lat, map.lng, map.bearing, map.pitch].every((n) => Number.isFinite(Number(n)))) {
+    parts.push([
+      'map=' + Number(map.zoom).toFixed(2),
+      Number(map.lat).toFixed(5),
+      Number(map.lng).toFixed(5),
+      String(Math.round(Number(map.bearing))),
+      String(Math.round(Number(map.pitch))),
+    ].join('/'));
+  }
+  return parts.length ? '#' + parts.join('&') : '';
+}
+
+// hash and query replace only what the caller passes. A relative URL keeps
+// the path. An unchanged address is left alone, so this does not add a
+// Back entry.
+export function setUrl({ hash, query } = {}) {
+  const url = new URL(location.href);
+  if (hash !== undefined) url.hash = hash || '';
+  if (query !== undefined) url.search = query || '';
+  const next = url.pathname + url.search + url.hash;
+  const now = location.pathname + location.search + location.hash;
+  if (next === now) return;
+  history.replaceState(history.state, '', next);
+}
+
+export function writeMapCamera(camera) {
+  const now = parseHash();
+  setUrl({ hash: buildHash({ map: camera, feed: now.feed }) });
+}
+
+export function writeFeed(open) {
+  const now = parseHash();
+  setUrl({ hash: buildHash({ map: now.map, feed: !!open }) });
+}
+
+// Same keys placeUrl() sets, on the current page. Other query params stay.
+export function setPlaceQuery(place) {
+  if (!place) return;
+  const params = new URLSearchParams(location.search);
+  params.set('place', place.kind === 'polygon' ? 'polygon' : 'marker');
+  if (place.topic) params.set('topic', String(place.topic));
+  if (place.payer) params.set('payer', String(place.payer));
+  else params.delete('payer');
+  if (place.number != null && String(place.number) !== '') params.set('n', String(place.number));
+  else params.delete('n');
+  if (place.at) params.set('at', String(place.at));
+  else params.delete('at');
+  const search = params.toString();
+  setUrl({ query: search ? '?' + search : '' });
+}
+
+// Drops the place keys. topic stays when the path is empty, because that
+// query is then the community the page loaded. A path already names it.
+export function clearPlaceQuery() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('place')) return;
+  params.delete('place');
+  params.delete('payer');
+  params.delete('n');
+  params.delete('at');
+  const pathTopic = location.pathname.split('/').filter(Boolean)[0];
+  if (pathTopic) params.delete('topic');
+  const search = params.toString();
+  setUrl({ query: search ? '?' + search : '' });
+}
