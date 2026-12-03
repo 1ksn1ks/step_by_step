@@ -832,16 +832,23 @@ function readTailCache(topic, postTs) {
   return hit.messages;
 }
 
-// A finished walk. Tests skip this list so they do not share one topic.
+// A finished walk. Tests skip the 20s list so they do not share one topic.
 // busy marks a walk that finished after a resumed busy-topic scan.
-function writeTailCache(topic, postTs, messages, busy) {
+// lastTs is that walk's last consensus time. The next read takes one step
+// from there, so a gate posted inside the 5 minute entry is not skipped.
+// Tests keep a busy entry; those walks use their own topic.
+function writeTailCache(topic, postTs, messages, busy, lastTs) {
   const key = tailKey(topic, postTs);
-  if (process.env.NODE_TEST_CONTEXT) {
+  if (process.env.NODE_TEST_CONTEXT && !busy) {
     tailCache.delete(key);
     return;
   }
   const entry = { at: Date.now(), messages };
-  if (busy) entry.busy = true;
+  if (busy) {
+    entry.busy = true;
+    const ts = normalizeConsensusTs(lastTs);
+    if (ts) entry.lastTs = ts;
+  }
   storeTail(key, entry);
 }
 
@@ -869,7 +876,28 @@ function writeTailProgress(topic, postTs, progress) {
 // file message is not dropped. The file pick and the rule updates both
 // come from this list. A mirror page error leaves the walk incomplete.
 // Hitting the message cap with more left is truncated, not a page error.
-async function scanAfterPost(ctx, topic, postTs) {
+async function scanAfterPost(ctx, topic, postTs, payer) {
+  const hit = readTailEntry(topic, postTs);
+  if (hit && hit.busy && hit.lastTs && Array.isArray(hit.messages)) {
+    const state = { lastTs: hit.lastTs, kept: hit.messages.slice() };
+    const step = await scanForwardFrom(ctx, topic, state, postTs, payer);
+    if (step.error) {
+      writeTailProgress(topic, postTs, state);
+      return { messages: [], mirrorError: step.error, unavailable: false, truncated: false, lastTs: "" };
+    }
+    if (!step.done) {
+      writeTailProgress(topic, postTs, state);
+      return {
+        messages: [],
+        mirrorError: fail("busy topic, try again", 503),
+        unavailable: false,
+        truncated: false,
+        lastTs: state.lastTs,
+      };
+    }
+    writeTailCache(topic, postTs, state.kept, true, state.lastTs);
+    return { messages: state.kept, mirrorError: null, unavailable: false, truncated: false, lastTs: state.lastTs };
+  }
   const cached = readTailCache(topic, postTs);
   if (cached) return { messages: cached, mirrorError: null, unavailable: false, truncated: false };
   const hasDb = !!(ctx && ctx.db && typeof ctx.db.prepare === "function");
@@ -1029,9 +1057,9 @@ export async function collectPostTail(ctx, input) {
       return { updates: [], gated: null, error: fail("busy topic, try again", 503) };
     }
     messages = saved.kept;
-    writeTailCache(topic, postTs, messages, true);
+    writeTailCache(topic, postTs, messages, true, saved.lastTs);
   } else {
-    const scan = await scanAfterPost(ctx, topic, postTs);
+    const scan = await scanAfterPost(ctx, topic, postTs, payer);
     if (scan.unavailable || scan.mirrorError) {
       return { updates: [], gated: null, error: scan.mirrorError || fail("mirror", 502) };
     }
@@ -1053,7 +1081,7 @@ export async function collectPostTail(ctx, input) {
         return { updates: [], gated: null, error: fail("busy topic, try again", 503) };
       }
       messages = state.kept;
-      writeTailCache(topic, postTs, messages, true);
+      writeTailCache(topic, postTs, messages, true, state.lastTs);
     }
   }
   let gated = null;

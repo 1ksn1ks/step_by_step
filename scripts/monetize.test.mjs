@@ -791,6 +791,58 @@ test("a gateUpdate past the first 1000 messages resolves across resumes", async 
   assert.equal(seen[resumed].includes(POST_TS), false);
 });
 
+test("a finished busy walk sees a later private gateUpdate", async () => {
+  const topic = "0.0.2501";
+  const base = 1001;
+  let posted = false;
+  const tsOf = (i) => `1700004000.${String(i).padStart(9, "0")}`;
+  const seen = [];
+  const ctx = {
+    db: topicDb([]),
+    mirror: "https://mirror.test",
+    fetchMirror: async (url) => {
+      seen.push(url);
+      const mark = decodeURIComponent(String(url).match(/timestamp=gt:([^&]+)/)[1]);
+      const total = base + (posted ? 1 : 0);
+      let start = 0;
+      while (start < total && !(tsOf(start) > mark)) start += 1;
+      const end = Math.min(start + 100, total);
+      const messages = [];
+      for (let i = start; i < end; i++) {
+        const body = posted && i === base
+          ? { gateUpdate: { post: POST_TS, gate: { type: "allow", accounts: ["0.0.5"] } } }
+          : { note: i };
+        messages.push(mirrorMessage(tsOf(i), body));
+      }
+      const more = end < total;
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          messages,
+          links: more ? { next: `/api/v1/topics/${topic}/messages?timestamp=gt:${tsOf(end - 1)}&order=asc&limit=100` } : {},
+        },
+      };
+    },
+  };
+  const spec = { topicId: topic, postTs: POST_TS, payer: CREATOR };
+  const first = await collectPostTail(ctx, spec);
+  assert.equal(first.error, null);
+  assert.deepEqual(first.updates, []);
+  const resumed = seen.length;
+  posted = true;
+  const second = await collectPostTail(ctx, spec);
+  assert.equal(second.error, null);
+  assert.equal(second.updates.length, 1);
+  assert.equal(second.updates[0].gate.type, "allow");
+  assert.deepEqual(second.updates[0].gate.accounts, ["0.0.5"]);
+  assert.equal(second.updates[0].ts, tsOf(base));
+  assert.equal(second.updates[0].payer, CREATOR);
+  assert.equal(seen.length, resumed + 1);
+  assert.equal(seen[resumed].includes(`timestamp=gt:${tsOf(base - 1)}`), true);
+  assert.equal(seen[resumed].includes(POST_TS), false);
+});
+
 test("a 2-chunk gateUpdate split across the scan boundary is joined", async () => {
   const topic = "0.0.1001";
   const total = 1001;
