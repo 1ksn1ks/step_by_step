@@ -1,4 +1,4 @@
-import { loadedDomains } from './loaddomains';
+import { domainsReady, loadedDomains } from './loaddomains';
 import { DEFAULT_TOPIC, startFromUrl } from './installtarget.js';
 
 export let initialTopicId = '';
@@ -13,13 +13,18 @@ export async function extractTopicId() {
   let topicId;
   if (userInput.startsWith('0.0.')) {
     topicId = userInput;
-  } else {
-    let domainEntry = loadedDomains.find(entry => entry.domain === userInput);
+  } else if (userInput) {
+    // A name (/zagreb) is only known once the registry has loaded. An id
+    // and the bare / start do not wait.
+    await domainsReady;
+    const domainEntry = loadedDomains.find(entry => entry.domain === userInput);
     if (domainEntry && domainEntry.lastMessage) {
       topicId = domainEntry.lastMessage.topic;
     } else {
       topicId = defaultTopicId;
     }
+  } else {
+    topicId = defaultTopicId;
   }
 
   // The id is what the background load reads. Do not show #load-column
@@ -31,4 +36,4 @@ export async function extractTopicId() {
   return initialTopicId;
 }
 
-extractTopicId()
+export const initialTopicReady = extractTopicId();

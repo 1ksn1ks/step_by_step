@@ -240,6 +240,8 @@ function mapLoad() {
     const toast = { loaded: (text) => log.push(["toast", text]) };
     const loadedDomains = [];
     const initialTopicId = "0.0.1";
+    const initialTopicReady = Promise.resolve();
+    const writeTopicPath = () => {};
     const allLoadedMessages = [];
     const geojson = { features: [] };
     const polygons = [];

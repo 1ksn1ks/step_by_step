@@ -1,8 +1,11 @@
-// The address bar follows the current view. Camera and feed live in the
-// hash (#feed&map=zoom/lat/lng/bearing/pitch). An open post uses the same
-// query placeUrl() builds (place, topic, payer, n, at). The path is the
-// topic and is never rewritten. replaceState only — historyLayers.js owns
-// Back and reads history.state, so that state is always passed through.
+// The address bar follows the current view. The path is the open topic's
+// id (/ for the default). Camera and feed live in the hash
+// (#feed&map=zoom/lat/lng/bearing/pitch). An open post uses the same
+// query placeUrl() builds (place, topic, payer, n, at). replaceState only
+// — historyLayers.js owns Back and reads history.state, so that state is
+// always passed through.
+
+import { isTopicId, startPath } from './installtarget.js';
 
 export function parseHash(hash) {
   const raw = String(hash == null ? location.hash : hash).replace(/^#/, '');
@@ -37,17 +40,25 @@ export function buildHash({ map, feed } = {}) {
   return parts.length ? '#' + parts.join('&') : '';
 }
 
-// hash and query replace only what the caller passes. A relative URL keeps
-// the path. An unchanged address is left alone, so this does not add a
-// Back entry.
-export function setUrl({ hash, query } = {}) {
+// path, hash, and query replace only what the caller passes. An unchanged
+// address is left alone, so this does not add a Back entry.
+export function setUrl({ path, hash, query } = {}) {
   const url = new URL(location.href);
+  if (path !== undefined) url.pathname = path || '/';
   if (hash !== undefined) url.hash = hash || '';
   if (query !== undefined) url.search = query || '';
   const next = url.pathname + url.search + url.hash;
   const now = location.pathname + location.search + location.hash;
   if (next === now) return;
   history.replaceState(history.state, '', next);
+}
+
+// The open topic, as an id. The default topic is /. A name or slug is never
+// written here; startPath already maps the default id to /.
+export function writeTopicPath(topicId) {
+  const id = String(topicId || '').trim();
+  if (!isTopicId(id)) return;
+  setUrl({ path: startPath(id) });
 }
 
 export function writeMapCamera(camera) {

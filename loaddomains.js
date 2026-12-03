@@ -16,6 +16,9 @@ async function loadDomains() {
   }
 }
 
-loadDomains().then((domains) => {
+// Resolves once the registry has been read. A slug path waits on this
+// before it falls back to the default topic (extracttopic.js).
+export const domainsReady = loadDomains().then((domains) => {
   loadedDomains = domains;
+  return domains;
 });

@@ -22,7 +22,8 @@ import { map } from './map.js';
 import { beginMapDraw, mapDrawCurrent, processTopicMessages, allLoadedMessages } from "./processallmessages.js";
 import { PULL_AT_ONCE, STACK_FIRST_MS, mapLimited, settlesWithin } from "./feedmerge.js";
 import { inTimeRange, isStale, timeFilterFor, timeRange } from "./timefilter.js";
-import { initialTopicId } from "./extracttopic.js";
+import { initialTopicId, initialTopicReady } from "./extracttopic.js";
+import { writeTopicPath } from "./appurl.js";
 import { toast } from "./toast";
 import { applyInitialXYZ } from "./setinitialxyz.js";
 import { fillTopicIds } from "./topicidintext.js";
@@ -462,6 +463,8 @@ function sortTopicRows(list) {
 // start view). A time filter reload redraws the same topic in place.
 export async function handleAllMessages(topic, opts = {}) {
     try {
+      // A slug path fills #input-field only after the registry arrives.
+      await initialTopicReady;
       const userInput = (typeof topic === "string" && topic ? topic : document.getElementById("input-field").value).toLowerCase();
       const accountMatch = userInput.trim().match(/^(0\.0\.\d+)(?:-[a-z0-9]+)?$/);
       // An account id shares the 0.0. shape with a topic. Stop here, before
@@ -527,6 +530,9 @@ export async function handleAllMessages(topic, opts = {}) {
       // drawer behind it now (feedlayout.js), so the map or the feed shows
       // the topic while its messages come in.
       window.dispatchEvent(new CustomEvent("topic-load-valid", { detail: { topicId } }));
+      // The open topic's id. The same id again leaves the address unchanged.
+      // A stacked child is not a load of its own, so it never reaches here.
+      writeTopicPath(topicId);
 
       newGlobalLoadedTopicIdsWithNames([]);
       let loadedTopicsIds = [];
