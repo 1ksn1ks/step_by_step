@@ -140,13 +140,23 @@ export const map = new maplibregl.Map({
     if (mapUrlReady) queueMapUrl();
   });
   if (linkedMap && !linkedPlace) {
-    mapUrlReady = true;
-    map.jumpTo({
-      center: [linkedMap.lng, linkedMap.lat],
-      zoom: linkedMap.zoom,
-      bearing: linkedMap.bearing,
-      pitch: linkedMap.pitch,
-    });
+    try {
+      map.jumpTo({
+        center: [linkedMap.lng, linkedMap.lat],
+        zoom: linkedMap.zoom,
+        bearing: linkedMap.bearing,
+        pitch: linkedMap.pitch,
+      });
+      mapUrlReady = true;
+    } catch (err) {
+      // A bad #map link must not stop the map from loading. The constructor
+      // already set the default view; put it back if the jump moved first.
+      try {
+        map.jumpTo({ center: [-172, -19], zoom: 0, bearing: 0, pitch: 0 });
+      } catch (restoreErr) {
+        // The constructor view stands.
+      }
+    }
   }
 
   map.on("style.load", async () => {

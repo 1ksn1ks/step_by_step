@@ -22,7 +22,22 @@ export function parseHash(hash) {
   const bearing = Number(bits[3]);
   const pitch = Number(bits[4]);
   if (![zoom, lat, lng, bearing, pitch].every(Number.isFinite)) return { feed, map: null };
-  return { feed, map: { zoom, lat, lng, bearing, pitch } };
+  // Latitude off the globe is not a camera. Longitude wraps into -180..180.
+  // Zoom and pitch stay inside the map (-2..19, 0..75) so jumpTo can take them.
+  if (lat < -90 || lat > 90) return { feed, map: null };
+  let wrappedLng = lng % 360;
+  if (wrappedLng > 180) wrappedLng -= 360;
+  else if (wrappedLng < -180) wrappedLng += 360;
+  return {
+    feed,
+    map: {
+      zoom: Math.min(19, Math.max(-2, zoom)),
+      lat,
+      lng: wrappedLng,
+      bearing,
+      pitch: Math.min(75, Math.max(0, pitch)),
+    },
+  };
 }
 
 export function buildHash({ map, feed } = {}) {
