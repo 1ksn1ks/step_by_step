@@ -55,9 +55,23 @@ export function buildHash({ map, feed } = {}) {
   return parts.length ? '#' + parts.join('&') : '';
 }
 
+// While iPhone is about to save the page for Add to Home Screen, the address
+// stays the clean start path. Camera, feed, post and topic writers all go
+// through setUrl, so they wait. The next tap in the page lets them write
+// again. Safari's Share button is browser chrome and does not fire this.
+let urlWritesPaused = false;
+
+export function pauseUrlWrites() {
+  urlWritesPaused = true;
+  window.addEventListener('pointerdown', () => {
+    urlWritesPaused = false;
+  }, { capture: true, once: true });
+}
+
 // path, hash, and query replace only what the caller passes. An unchanged
 // address is left alone, so this does not add a Back entry.
 export function setUrl({ path, hash, query } = {}) {
+  if (urlWritesPaused) return;
   const url = new URL(location.href);
   if (path !== undefined) url.pathname = path || '/';
   if (hash !== undefined) url.hash = hash || '';

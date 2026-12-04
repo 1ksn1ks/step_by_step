@@ -20,6 +20,7 @@ import {
   startFromUrl,
   startPath,
 } from './installtarget.js';
+import { pauseUrlWrites } from './appurl.js';
 
 const INSTALLED_KEY = 'meritocracy-homescreen';
 // Start path -> the manifest an app was installed with (see linkForThisPage).
@@ -156,6 +157,7 @@ export function keepUrlForInstall(start) {
   if (window.location.pathname === path && !window.location.search && !window.location.hash) return;
   try {
     history.replaceState(history.state, '', path);
+    pauseUrlWrites();
   } catch { /* the address stays */ }
 }
 
