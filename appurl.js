@@ -54,11 +54,22 @@ export function setUrl({ path, hash, query } = {}) {
 }
 
 // The open topic, as an id. The default topic is /. A name or slug is never
-// written here; startPath already maps the default id to /.
+// written here; startPath already maps the default id to /. A leftover
+// ?topic= (older links such as /?topic=0.0.X) is removed with the path,
+// unless a post popup is open — a place param owns that topic key. Every
+// other param, the hash and history.state stay. replaceState only.
 export function writeTopicPath(topicId) {
   const id = String(topicId || '').trim();
   if (!isTopicId(id)) return;
-  setUrl({ path: startPath(id) });
+  const path = startPath(id);
+  const params = new URLSearchParams(location.search);
+  if (params.has('place') || !params.has('topic')) {
+    setUrl({ path });
+    return;
+  }
+  params.delete('topic');
+  const search = params.toString();
+  setUrl({ path, query: search ? '?' + search : '' });
 }
 
 export function writeMapCamera(camera) {
