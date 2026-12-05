@@ -2356,8 +2356,6 @@ document.getElementById("submit-button-Create_pq-Marker").addEventListener("clic
       return;
     }
 
-    console.log(messageStringify)
-
     const encryptedMessage = await encryptMessage(messageStringify, PublicKey);
 
     const message = JSON.stringify(encryptedMessage);
