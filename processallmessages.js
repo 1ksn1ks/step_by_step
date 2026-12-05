@@ -87,7 +87,7 @@ import { map } from './map';
 import { popupSideFor } from './popupside.js';
 import { applyAllStyles } from './loadprofilepopup';
 import { scene } from './threejs'
-import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword } from './sodium'
+import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword, encryptMessagePq, findMlkemPin } from './sodium'
 import { signer, connectedAccount } from './web3';
 import { consensusOf } from './donationmath.js';
 import { indexGateUpdates, indexGatedMessages, monetizeOn, parsePostGate } from './gatedpost.js';
@@ -849,6 +849,18 @@ function sealedEditOutgoing(body) {
   return JSON.stringify({ ciphertext: 'x'.repeat(b64) });
 }
 
+// v2 blob is eph 32 + ML-KEM ciphertext 1088 + nonce 24 + tag 16 plus the
+// utf8 plaintext (sodium.js). Unpadded base64, wrapped as encryptMessagePq's
+// {v:2, alg:'hybrid', ciphertext} JSON.
+const HYBRID_SEAL_OVERHEAD = 32 + 1088 + 24 + 16;
+
+function hybridEditOutgoing(body) {
+  const bytes = HYBRID_SEAL_OVERHEAD + utf8ByteLength(JSON.stringify(body));
+  const mod = bytes % 3;
+  const b64 = Math.floor(bytes / 3) * 4 + (mod === 1 ? 2 : mod === 2 ? 3 : 0);
+  return JSON.stringify({ v: 2, alg: 'hybrid', ciphertext: 'x'.repeat(b64) });
+}
+
 function paintEditButton() {
   const btn = document.getElementById('popup-settings-edit');
   if (!btn) return;
@@ -894,7 +906,9 @@ function editBytesNow() {
   if (!text || !walk) return 0;
   const cleaned = normalizeMessageNewlines(text.value).trim();
   const body = editPayload(walk, cleaned, popupPosterDraft, undefined);
-  const outgoing = popupEditKey ? sealedEditOutgoing(body) : JSON.stringify(body);
+  const outgoing = walk.hybrid
+    ? hybridEditOutgoing(body)
+    : (popupEditKey ? sealedEditOutgoing(body) : JSON.stringify(body));
   return utf8ByteLength(outgoing);
 }
 
@@ -1025,7 +1039,43 @@ async function savePopupEdit() {
       toast.error('Could not check the topic key — edit not sent');
       return;
     }
-    if (key) {
+    if (walk.hybrid) {
+      // A v2 post stays v2. A missing key or pin blocks the save.
+      if (!key) {
+        toast.error('No public key found for this topic. The admin must pin one first.');
+        return;
+      }
+      const topicAdmin = [];
+      let pinMessages;
+      try {
+        const topicInfo = await getTopicInfo(walk.topicId);
+        const memo = topicInfo.memo || '';
+        const parts = memo.split(',');
+        parts.forEach(part => {
+          if (part.trim().startsWith('0.0.')) {
+            topicAdmin.push(part.trim());
+          }
+        });
+        const result = await getMessages(walk.topicId);
+        pinMessages = result.messages;
+      } catch (error) {
+        console.error('popup edit pin lookup failed', error);
+        toast.error('Could not check the topic key — edit not sent');
+        return;
+      }
+      const mlkemPub = findMlkemPin(pinMessages, topicAdmin, key);
+      if (!mlkemPub) {
+        toast.error('This topic has not enabled post-quantum yet. The admin can enable it with Set Password.');
+        return;
+      }
+      const outgoing = JSON.stringify(await encryptMessagePq(JSON.stringify(body), key, mlkemPub));
+      if (utf8ByteLength(outgoing) > HCS_MESSAGE_MAX_BYTES) {
+        toast.error(HCS_TOO_LONG);
+        return;
+      }
+      toast.info('Confirm in wallet 👛');
+      await sendMessage(walk.topicId, outgoing);
+    } else if (key) {
       const outgoing = JSON.stringify(await encryptMessage(JSON.stringify(body), key));
       if (utf8ByteLength(outgoing) > HCS_MESSAGE_MAX_BYTES) {
         toast.error(HCS_TOO_LONG);
@@ -3815,6 +3865,7 @@ function bindWalk(record, walk) {
     kind: record.kind === 'polygon' || walk.shape === 'polygon' ? 'polygon' : 'marker',
     image: firstMediaUrl(record.image),
     commentPin: record.commentPin,
+    hybrid: record.hybrid,
   };
   const step = record.walk;
   if (walk.shape === 'polygon') {
@@ -6752,6 +6803,7 @@ if (rawResult && Array.isArray(rawResult)) {
                     // Card is built on the first tap. The record closes over
                     // this drawing; comments and the heart are not built now.
                     const markerPopupData = () => ({
+                      hybrid: message.v === 2 && message.alg === 'hybrid',
                       markernumber,
                       topicId,
                       loadedTopicName,
@@ -6835,6 +6887,7 @@ if (rawResult && Array.isArray(rawResult)) {
 
                       // Card is built on the first tap.
                       const polygonPopupData = () => ({
+                        hybrid: message.v === 2 && message.alg === 'hybrid',
                         polygonnumber,
                         topicId,
                         loadedTopicName,
@@ -7415,6 +7468,7 @@ if (rawResult && Array.isArray(rawResult)) {
                     // Card is built on the first tap. The record closes over
                     // this drawing; comments and the heart are not built now.
                     const markerPopupData = () => ({
+                      hybrid: message.v === 2 && message.alg === 'hybrid',
                       markernumber,
                       topicId,
                       loadedTopicName,
@@ -7501,6 +7555,7 @@ if (rawResult && Array.isArray(rawResult)) {
 
                       // Card is built on the first tap.
                       const polygonPopupData = () => ({
+                        hybrid: message.v === 2 && message.alg === 'hybrid',
                         polygonnumber,
                         topicId,
                         loadedTopicName,
