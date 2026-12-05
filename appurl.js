@@ -57,21 +57,37 @@ export function buildHash({ map, feed } = {}) {
 
 // While iPhone is about to save the page for Add to Home Screen, the address
 // stays the clean start path. Camera, feed, post and topic writers all go
-// through setUrl, so they wait. The next tap in the page lets them write
-// again. Safari's Share button is browser chrome and does not fire this.
+// through setUrl, so they wait. Each field they pass is kept, and the last
+// value wins. The next tap in the page writes that once, after the tap
+// finishes. Safari's Share button is browser chrome and does not fire this.
 let urlWritesPaused = false;
+let pendingUrl = null;
+
+function resumeUrlWrites() {
+  urlWritesPaused = false;
+  const pending = pendingUrl;
+  pendingUrl = null;
+  if (pending) setUrl(pending);
+}
 
 export function pauseUrlWrites() {
+  if (urlWritesPaused) return;
   urlWritesPaused = true;
   window.addEventListener('pointerdown', () => {
-    urlWritesPaused = false;
+    queueMicrotask(resumeUrlWrites);
   }, { capture: true, once: true });
 }
 
 // path, hash, and query replace only what the caller passes. An unchanged
 // address is left alone, so this does not add a Back entry.
 export function setUrl({ path, hash, query } = {}) {
-  if (urlWritesPaused) return;
+  if (urlWritesPaused) {
+    if (!pendingUrl) pendingUrl = {};
+    if (path !== undefined) pendingUrl.path = path;
+    if (hash !== undefined) pendingUrl.hash = hash;
+    if (query !== undefined) pendingUrl.query = query;
+    return;
+  }
   const url = new URL(location.href);
   if (path !== undefined) url.pathname = path || '/';
   if (hash !== undefined) url.hash = hash || '';
