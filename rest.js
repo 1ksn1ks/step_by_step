@@ -17,7 +17,7 @@ import { clearGatedDraft, gatedSubmit, readGatedDraft, setGatedDraft, setGatedLo
 import { dropGatedRetry, keepGatedRetry } from './gatedui.js';
 import { connectProfileTopic, removeProfileTopic } from './followtopic';
 import { debounce } from './debounce';
-import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword } from './sodium' 
+import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword, encryptMessagePq, findMlkemPin } from './sodium' 
 import { allLoadedMessages, storeTopicCommentPin } from './processallmessages';
 import { handleAllMessages, mapTopic } from './handleallmessages';
 import { connectedAccount, signer } from './web3';
@@ -2006,6 +2006,115 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
   }
 });
 
+document.getElementById("submit-button-Create_pq-Marker").addEventListener("click", async () => {
+  try {
+    if (!signer) {
+      toast.error("Connect wallet first");
+      return;
+    }
+    if (draftPending("marker")) {
+      toast.error(POST_IMAGES_BUSY);
+      return;
+    }
+    let userInput = document.getElementById("input-field-2-0").value.toLowerCase();
+    let domainEntry = loadedDomains.find(entry => entry.domain === userInput);
+    let topicId;
+    let PublicKey;
+
+
+    if (domainEntry && domainEntry.lastMessage) {
+      topicId = domainEntry.lastMessage.topic;
+    } else {
+      topicId = userInput;
+    }
+    if (!topicId) {
+      toast.error("Please enter a Topic ID or domain.");
+      return;
+    }
+
+    
+    const topicAdmin = [];
+    try {
+      const topicInfo = await getTopicInfo(topicId);
+      const memo = topicInfo.memo || "";
+      const parts = memo.split(',');
+      parts.forEach(part => {
+        if (part.trim().startsWith("0.0.")) {
+          topicAdmin.push(part.trim());
+        }
+      });
+    } catch (error) {
+      console.error("Error getting topic info:", error);
+      return;
+    }
+
+    const result = await getMessages(topicId);
+
+    const messages = result.messages;
+
+    try {
+        for (let index = messages.length - 1; index >= 0; index--) {
+          const message = messages[index];
+          let parsedMessage = typeof message === 'string' ? JSON.parse(message) : message;
+
+          if (parsedMessage.publicKey && (topicAdmin.length === 0 || topicAdmin.includes(message.payer))) {
+            PublicKey = parsePublicKey(parsedMessage.publicKey);
+            break;
+          }
+        
+      }
+    } catch (error) {
+      console.error("Error getting public key:", error);
+      return;
+    }
+    if (!PublicKey) {
+      toast.error("No public key found for this topic. The admin must pin one first.");
+      return;
+    }
+    const mlkemPub = findMlkemPin(messages, topicAdmin, PublicKey);
+    if (!mlkemPub) {
+      toast.error("This topic has not enabled post-quantum yet. The admin can enable it with Set Password.");
+      return;
+    }
+
+    const title = document.getElementById("input-field-2-1").value.replace(/\r?\n/g, "").slice(0, 20);
+    const imageurl = document.getElementById("input-field-image-marker").value;
+    const coverimage = document.getElementById("input-field-coverimage-marker").value;
+    const cleanUrl = imageurl.replace(/\?network=mainnet$/, "");
+    const cleanCoverimage = coverimage.replace(/\?network=mainnet$/, "");
+    const msg = normalizeMessageNewlines(document.getElementById("input-field-2-2").value);
+    const cord = document.getElementById("input-field-2-3").value;
+
+    if (!topicId || !cord) {
+          toast.error("Please fill in Topic ID and Coordinates.");
+          return;
+        }
+
+    const images = postImageArray("marker", cleanUrl);
+    const cover = await postCover("marker", cleanCoverimage, document.getElementById("submit-button-Create_pq-Marker"));
+    const messageObj = {marker: {data: {title: title, image: images, coverimage: [cover], msg: msg, cord: cord }}};
+    const messageStringify = JSON.stringify(messageObj);
+    if (utf8ByteLength(messageStringify) > HCS_MESSAGE_MAX_BYTES) {
+      toast.error(HCS_TOO_LONG);
+      return;
+    }
+
+    const encryptedMessage = await encryptMessagePq(messageStringify, PublicKey, mlkemPub);
+
+    const message = JSON.stringify(encryptedMessage);
+    if (utf8ByteLength(message) > HCS_MESSAGE_MAX_BYTES) {
+      toast.error(HCS_TOO_LONG);
+      return;
+    }
+
+    if (utf8ByteLength(message) <= HCS_CHUNK_SIZE) toast.info("Confirm in wallet 👛");
+    const receipt = await sendMessage(topicId,message);
+    console.log('Receipt:', receipt);
+  } catch (error) {
+    console.error('Error submitting message:', error);
+  }
+});
+
 
  
  document.getElementById("submit-button-Create_Polygon").addEventListener("click", async () => {
@@ -2253,6 +2362,155 @@ document.getElementById("submit-button-Create_Marker").addEventListener("click",
     console.log(messageStringify)
 
     const encryptedMessage = await encryptMessage(messageStringify, PublicKey);
+
+    const message = JSON.stringify(encryptedMessage);
+    if (utf8ByteLength(message) > HCS_MESSAGE_MAX_BYTES) {
+      toast.error(HCS_TOO_LONG);
+      return;
+    }
+
+    if (utf8ByteLength(message) <= HCS_CHUNK_SIZE) toast.info("Confirm in wallet 👛");
+    const receipt = await sendMessage(topicId,message);
+    console.log('Receipt:', receipt);
+  } catch (error) {
+    console.error('Error submitting message:', error);
+  }
+});
+
+document.getElementById("submit-button-Create_pq-Polygon").addEventListener("click", async () => {
+  try {
+    if (!signer) {
+      toast.error("Connect wallet first");
+      return;
+    }
+    if (draftPending("polygon")) {
+      toast.error(POST_IMAGES_BUSY);
+      return;
+    }
+    let userInput = document.getElementById("input-field-3-0").value.toLowerCase();
+    let domainEntry = loadedDomains.find(entry => entry.domain === userInput);
+    let topicId;
+    let PublicKey;
+
+
+    if (domainEntry && domainEntry.lastMessage) {
+      topicId = domainEntry.lastMessage.topic;
+    } else {
+      topicId = userInput;
+    }
+    if (!topicId) {
+      toast.error("Please enter a Topic ID or domain.");
+      return;
+    }
+
+    
+    const topicAdmin = [];
+    try {
+      const topicInfo = await getTopicInfo(topicId);
+      const memo = topicInfo.memo || "";
+      const parts = memo.split(',');
+      parts.forEach(part => {
+        if (part.trim().startsWith("0.0.")) {
+          topicAdmin.push(part.trim());
+        }
+      });
+    } catch (error) {
+      console.error("Error getting topic info:", error);
+      return;
+    }
+
+    const result = await getMessages(topicId);
+
+    const messages = result.messages;
+
+    try {
+        for (let index = messages.length - 1; index >= 0; index--) {
+          const message = messages[index];
+          let parsedMessage = typeof message === 'string' ? JSON.parse(message) : message;
+
+          if (parsedMessage.publicKey && (topicAdmin.length === 0 || topicAdmin.includes(message.payer))) {
+            PublicKey = parsePublicKey(parsedMessage.publicKey);
+            break;
+          }
+        
+      }
+    } catch (error) {
+      console.error("Error getting public key:", error);
+      return;
+    }
+    if (!PublicKey) {
+      toast.error("No public key found for this topic. The admin must pin one first.");
+      return;
+    }
+    const mlkemPub = findMlkemPin(messages, topicAdmin, PublicKey);
+    if (!mlkemPub) {
+      toast.error("This topic has not enabled post-quantum yet. The admin can enable it with Set Password.");
+      return;
+    }
+
+    const title = document.getElementById("input-field-3-1").value.replace(/\r?\n/g, "").slice(0, 20);
+    const msg = normalizeMessageNewlines(document.getElementById("input-field-3-2").value);
+    const imageurl = document.getElementById("input-field-image-polygon").value;
+    const coverimage = document.getElementById("input-field-coverimage-polygon").value;
+    const cord1 = document.getElementById("input-field-3-3").value; // TOP LEFT
+    const cord3 = document.getElementById("input-field-3-5").value; // BOTTOM RIGHT
+    const cleanUrl = imageurl.replace(/\?network=mainnet$/, "");
+    const cleanCoverimage = coverimage.replace(/\?network=mainnet$/, "");
+
+    if (!topicId || !cord1 || !cord3) {
+          toast.error("Please fill in Topic ID and Coordinates.");
+          return; // Stop the submission if any field is empty
+        }
+
+    // Validate and format the coordinates input
+    const Cords = {
+      cord1 : cord1.split(',').map(Number), // Convert to array of numbers
+      cord3 : cord3.split(',').map(Number),
+    };
+
+    const formattedCord = [
+      Cords.cord1,
+      [Cords.cord1[0],Cords.cord3[1]],
+      Cords.cord3,
+      [Cords.cord3[0],Cords.cord1[1]]
+    ];
+
+    // Ensure all coordinates are valid numbers
+    const isValid = formattedCord.every(cord =>
+      Array.isArray(cord) &&
+      cord.length === 2 &&
+      cord.every(num => !isNaN(num) && isFinite(num))
+    );
+
+    if (!isValid) {
+      toast.error("Please enter valid coordinates in the format number,number for all four corners.");
+      return;
+    }
+
+    // Create the desired coordinate string without additional array wrapping
+    const cordString = formattedCord.map(cord => `[${cord.join(',')}]`).join(', '); // Join the valid coordinates
+
+    const images = postImageArray("polygon", cleanUrl);
+    const cover = await postCover("polygon", cleanCoverimage, document.getElementById("submit-button-Create_pq-Polygon"));
+    const messageObj = {
+      polygon: {
+        data: {
+          title: title,
+          image: images,
+          coverimage: [cover],
+          msg: msg,
+          cord: cordString
+        }
+      }
+    };
+
+    const messageStringify = JSON.stringify(messageObj);
+    if (utf8ByteLength(messageStringify) > HCS_MESSAGE_MAX_BYTES) {
+      toast.error(HCS_TOO_LONG);
+      return;
+    }
+
+    const encryptedMessage = await encryptMessagePq(messageStringify, PublicKey, mlkemPub);
 
     const message = JSON.stringify(encryptedMessage);
     if (utf8ByteLength(message) > HCS_MESSAGE_MAX_BYTES) {

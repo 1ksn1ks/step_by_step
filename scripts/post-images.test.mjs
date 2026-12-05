@@ -157,13 +157,13 @@ test("each picture spends its own Turnstile token, fetched one after another", (
   assert.match(read("../main.js"), /import '\.\/postgallery\.js'/);
 });
 
-test("all four submits send the list, wait for uploads and make the cover", () => {
+test("all six submits send the list, wait for uploads and make the cover", () => {
   const src = read("../rest.js");
-  assert.equal(src.split('draftPending("marker")').length - 1, 2);
-  assert.equal(src.split('draftPending("polygon")').length - 1, 2);
-  assert.equal(src.split('postImageArray("marker", cleanUrl)').length - 1, 2);
-  assert.equal(src.split('postImageArray("polygon", cleanUrl)').length - 1, 2);
-  assert.equal(src.split("coverimage: [cover]").length - 1, 4);
+  assert.equal(src.split('draftPending("marker")').length - 1, 3);
+  assert.equal(src.split('draftPending("polygon")').length - 1, 3);
+  assert.equal(src.split('postImageArray("marker", cleanUrl)').length - 1, 3);
+  assert.equal(src.split('postImageArray("polygon", cleanUrl)').length - 1, 3);
+  assert.equal(src.split("coverimage: [cover]").length - 1, 6);
   assert.equal(src.includes("image: [cleanUrl]"), false);
   // The byte counter builds the same arrays.
   const draw = read("../drawpreview.js");

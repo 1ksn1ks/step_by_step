@@ -250,6 +250,7 @@ function paintMarkerBytes() {
   paintByteCounter("draw-marker-bytes", markerWire(), [
     "submit-button-Create_Marker",
     "submit-button-Create_encrypted-Marker",
+    "submit-button-Create_pq-Marker",
   ]);
 }
 
@@ -257,6 +258,7 @@ function paintPolygonBytes() {
   paintByteCounter("draw-polygon-bytes", polygonWire(), [
     "submit-button-Create_Polygon",
     "submit-button-Create_encrypted-Polygon",
+    "submit-button-Create_pq-Polygon",
   ]);
 }
 
@@ -395,6 +397,8 @@ for (const id of [
   "submit-button-Create_encrypted-Marker",
   "submit-button-Create_Polygon",
   "submit-button-Create_encrypted-Polygon",
+  "submit-button-Create_pq-Marker",
+  "submit-button-Create_pq-Polygon",
 ]) watchOverLimitSend(id);
 bindEditable("draw-marker-topic", "input-field-2-0", true);
 bindEditable("draw-polygon-topic", "input-field-3-0", true);

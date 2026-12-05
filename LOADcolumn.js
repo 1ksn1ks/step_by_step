@@ -3,7 +3,7 @@ import { loadedDomains } from './loaddomains';
 import { getAccountNFTs, getTopicInfo } from './hedera';
 import { sendMessage } from './msgbackend';
 import { getTopicData as getMessages } from './topicdata';
-import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword } from './sodium'
+import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword, mlkemPinFields } from './sodium'
 import { signer } from './web3';
 import { toast } from './toast'
 
@@ -42,12 +42,13 @@ export let allLoadedMessagesFromLoad = [];
       }
   
       const result = await encryptWithPassword(privateKey, newPassword);
-  
+
       const messageobject = {
         type: "set_encrypted_key",
         encryptedPrivateKeyForLoad: result.encrypted,
         nonce: result.nonce,
-        salt: result.salt
+        salt: result.salt,
+        ...(mlkemPinFields(privateKey) || {})
       };
   
       const message = JSON.stringify(messageobject);
@@ -148,12 +149,13 @@ export let allLoadedMessagesFromLoad = [];
       }
 
       const result = await encryptWithPassword(decryptedPrivateKey, newPassword);
-  
+
       const messageobject = {
         type: "set_encrypted_key",
         encryptedPrivateKeyForLoad: result.encrypted,
         nonce: result.nonce,
-        salt: result.salt
+        salt: result.salt,
+        ...(mlkemPinFields(decryptedPrivateKey) || {})
       };
   
       const message = JSON.stringify(messageobject);

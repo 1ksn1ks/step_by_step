@@ -6,7 +6,7 @@ import { loadedDomains } from './loaddomains';
 import { getAccountNFTs, getTopicInfo, subscribeToTopic } from './hedera';
 import { sendMessage, messageSig, streamOnTopic, streamOnReconnect } from './msgbackend';
 import { getTopicData } from './topicdata';
-import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword } from './sodium' 
+import { parsePrivateKey, decryptMessage, parsePublicKey, encryptMessage, encryptWithPassword, decryptWithPassword, mlkemPinFields } from './sodium'
 import { connectedAccount, signer } from './web3';
 import { profilePictures, usernames, click2url, profileTopics } from './loadalladata';
 import { pictureElement } from './loopmedia.js';
@@ -1910,7 +1910,8 @@ document.getElementById("stack-encrypted-chat-set-password-button").addEventList
       type: "set_encrypted_key",
       encryptedPrivateKey: result.encrypted,
       nonce: result.nonce,
-      salt: result.salt
+      salt: result.salt,
+      ...(mlkemPinFields(privateKey) || {})
     };
 
     const message = JSON.stringify(messageobject);
@@ -2020,7 +2021,8 @@ document.getElementById("stack-encrypted-chat-change-password-button").addEventL
       type: "set_encrypted_key",
       encryptedPrivateKey: result.encrypted,
       nonce: result.nonce,
-      salt: result.salt
+      salt: result.salt,
+      ...(mlkemPinFields(decryptedPrivateKey) || {})
     };
 
     const message = JSON.stringify(messageobject);

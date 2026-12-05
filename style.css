@@ -3485,6 +3485,8 @@ html, body {
 #submit-button-Create_encrypted-Marker.hcs-send-blocked,
 #submit-button-Create_Polygon.hcs-send-blocked,
 #submit-button-Create_encrypted-Polygon.hcs-send-blocked,
+#submit-button-Create_pq-Marker.hcs-send-blocked,
+#submit-button-Create_pq-Polygon.hcs-send-blocked,
 #popup-settings-edit-save.hcs-send-blocked {
     opacity: 0.45;
     cursor: default;
@@ -30669,8 +30671,14 @@ html.is-draw-picking .live-filter {
   background: var(--draw-accent);
   color: var(--draw-ink);
 }
-#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > :is(#submit-button-Create_encrypted-Marker, #submit-button-Create_encrypted-Polygon):is(:hover, :active) {
+#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > :is(#submit-button-Create_encrypted-Marker, #submit-button-Create_encrypted-Polygon, #submit-button-Create_pq-Marker, #submit-button-Create_pq-Polygon):is(:hover, :active) {
   background: var(--draw-hover);
+}
+/* The post-quantum label is the longest of the three: it may wrap onto a
+   second line instead of being cut off. */
+#feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > :is(#submit-button-Create_pq-Marker, #submit-button-Create_pq-Polygon) {
+  white-space: normal;
+  text-align: center;
 }
 #feed-chat.is-draw #draw-column .draw-popup-editor > .draw-submit-row[data-expand-footer] > :is(#submit-button-Create_Marker, #submit-button-Create_Polygon):is(:hover, :active) {
   background: #67e8f9;
