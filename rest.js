@@ -2042,6 +2042,7 @@ document.getElementById("submit-button-Create_pq-Marker").addEventListener("clic
       });
     } catch (error) {
       console.error("Error getting topic info:", error);
+      toast.error("Could not load the topic — not sent");
       return;
     }
 
@@ -2062,6 +2063,7 @@ document.getElementById("submit-button-Create_pq-Marker").addEventListener("clic
       }
     } catch (error) {
       console.error("Error getting public key:", error);
+      toast.error("Could not check the topic key — not sent");
       return;
     }
     if (!PublicKey) {
@@ -2109,6 +2111,7 @@ document.getElementById("submit-button-Create_pq-Marker").addEventListener("clic
     console.log('Receipt:', receipt);
   } catch (error) {
     console.error('Error submitting message:', error);
+    toast.error("Post-quantum post not sent");
   }
 });
 
@@ -2411,6 +2414,7 @@ document.getElementById("submit-button-Create_pq-Polygon").addEventListener("cli
       });
     } catch (error) {
       console.error("Error getting topic info:", error);
+      toast.error("Could not load the topic — not sent");
       return;
     }
 
@@ -2431,6 +2435,7 @@ document.getElementById("submit-button-Create_pq-Polygon").addEventListener("cli
       }
     } catch (error) {
       console.error("Error getting public key:", error);
+      toast.error("Could not check the topic key — not sent");
       return;
     }
     if (!PublicKey) {
@@ -2518,6 +2523,7 @@ document.getElementById("submit-button-Create_pq-Polygon").addEventListener("cli
     console.log('Receipt:', receipt);
   } catch (error) {
     console.error('Error submitting message:', error);
+    toast.error("Post-quantum post not sent");
   }
 });
  
