@@ -19,6 +19,8 @@ import { CloseALL, changePopupState, closeTransientMapUI } from './cssLogic.js';
 import { scene } from './threejs.js';
 import { toast } from './toast.js';
 import { ringCenter, zoomForPolygon } from './polygonframe.js';
+import { setTimeFilterFor, timeFilterFor } from './timefilter.js';
+import { handleAllMessages, mapLoadSerial, mapLoadSettled } from './handleallmessages.js';
 
 let opening = false;
 
@@ -110,6 +112,49 @@ async function ensureTopic(topicId) {
   }
 }
 
+// The post is older than the filter, so the map never drew it. All draws
+// it. The chip's listener reloads the map; when the feed is covering and
+// that listener leaves the map alone, load the topic here. Wait until that
+// load's drawings are in, the same promise handleAllMessages settles.
+async function revealOlder(topic) {
+  if (!topic || timeFilterFor(topic) === 'all') return false;
+  const serial = mapLoadSerial();
+  setTimeFilterFor(topic, 'all');
+  toast.info('Showing All time to open this post');
+  if (mapLoadSerial() === serial) await handleAllMessages(topic, { keepView: true });
+  else await mapLoadSettled();
+  return true;
+}
+
+// 'shown' is a popup or the fly a found polygon already did. 'absent'
+// means the post is not drawn yet, so a narrower filter can still be widened.
+function openMarker(place) {
+  const marker = findMarker(place);
+  const lngLat = (marker && marker.geometry && marker.geometry.coordinates) || place.point;
+  const card = marker && marker.properties && markerPopupNode(marker.properties, marker);
+  if (card && lngLat) {
+    showPopup(lngLat, card, activeMarkerPopups, MARKER_ZOOM);
+    return 'shown';
+  }
+  return marker ? 'found' : 'absent';
+}
+
+function openPolygon(place) {
+  const polygon = findPolygon(place);
+  const lngLat = (polygon && ringCenter(polygon)) || place.point;
+  const zoom = polygon ? zoomForPolygon(polygon) : 8;
+  const card = polygon && polygonPopupNode(polygon);
+  if (card && lngLat) {
+    showPopup(lngLat, card, activePolygonPopups, zoom);
+    return 'shown';
+  }
+  if (polygon && lngLat) {
+    animateMapTo(map, lngLat, zoom);
+    return 'shown';
+  }
+  return polygon ? 'found' : 'absent';
+}
+
 export async function openLinkedPlace(href) {
   const place = readPlace(href || window.location.href);
   if (!place || opening) return;
@@ -122,27 +167,13 @@ export async function openLinkedPlace(href) {
       toast.info(place.kind === 'polygon' ? 'Opening polygon…' : 'Opening marker…');
       await ensureTopic(place.topic);
     }
-    if (place.kind === 'polygon') {
-      const polygon = findPolygon(place);
-      const lngLat = (polygon && ringCenter(polygon)) || place.point;
-      const zoom = polygon ? zoomForPolygon(polygon) : 8;
-      const polygonCard = polygon && polygonPopupNode(polygon);
-      if (polygonCard && lngLat) {
-        showPopup(lngLat, polygonCard, activePolygonPopups, zoom);
-        return;
-      }
-      if (lngLat) {
-        animateMapTo(map, lngLat, zoom);
-        return;
-      }
-    } else {
-      const marker = findMarker(place);
-      const lngLat = (marker && marker.geometry && marker.geometry.coordinates) || place.point;
-      const markerCard = marker && marker.properties && markerPopupNode(marker.properties, marker);
-      if (markerCard && lngLat) {
-        showPopup(lngLat, markerCard, activeMarkerPopups, MARKER_ZOOM);
-        return;
-      }
+    const open = place.kind === 'polygon' ? openPolygon : openMarker;
+    let status = open(place);
+    if (status === 'absent' && await revealOlder(place.topic)) status = open(place);
+    if (status === 'shown') return;
+    if (status === 'absent' && place.kind === 'polygon' && place.point) {
+      animateMapTo(map, place.point, 8);
+      return;
     }
     if (place.point) return;
     toast.error(place.kind === 'polygon' ? 'That polygon is not on this topic.' : 'That marker is not on this topic.');
@@ -156,16 +187,21 @@ export async function openLinkedPlace(href) {
 
 // Back/Forward (historyLayers.js): reopen a saved popup from its history
 // data — the same pipeline a deep link uses, without touching the URL.
-async function openStoredPlace(state) {
-  if (!state || !state.topic) return; // live markers with no topic cannot be reopened
-  await ensureTopic(state.topic);
+function storedFeature(state) {
   const match = (obj) =>
     sameId(obj.topicId, state.topic) &&
     sameId(obj.payer, state.payer) &&
     sameId(obj.created, state.created);
-  const feature = state.kind === 'polygon'
+  return state.kind === 'polygon'
     ? polygons.find(match)
-    : geojson.features.find((f) => f.properties && match(f.properties));
+    : geojson.features.find((feature) => feature.properties && match(feature.properties));
+}
+
+async function openStoredPlace(state) {
+  if (!state || !state.topic) return; // live markers with no topic cannot be reopened
+  await ensureTopic(state.topic);
+  let feature = storedFeature(state);
+  if (!feature && await revealOlder(state.topic)) feature = storedFeature(state);
   if (!feature) return;
   const lngLat = state.kind === 'polygon'
     ? ringCenter(feature)

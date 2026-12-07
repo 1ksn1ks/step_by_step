@@ -456,12 +456,35 @@ function sortTopicRows(list) {
   });
 }
 
+// The load a time-filter change starts (feedlayout.js calls
+// handleAllMessages). A place link awaits the newest one instead of
+// polling. noteMapLoad lives only in this module: a test that copies the
+// function sees no binding and skips it.
+let mapLoadCount = 0;
+let mapLoadGate = Promise.resolve();
+
+function noteMapLoad(settled) {
+  mapLoadCount += 1;
+  mapLoadGate = settled;
+}
+
+export function mapLoadSerial() {
+  return mapLoadCount;
+}
+
+export function mapLoadSettled() {
+  return mapLoadGate;
+}
+
 // topic: load this topic id instead of what #input-field holds. The map's
 // time chip reloads the topic the map shows; the field may hold one that
 // was typed or filled in but not loaded yet.
 // opts.keepView: leave the camera where it is (no fly to the topic's saved
 // start view). A time filter reload redraws the same topic in place.
 export async function handleAllMessages(topic, opts = {}) {
+    let settle = () => {};
+    const settled = new Promise((resolve) => { settle = resolve; });
+    if (typeof noteMapLoad === 'function') noteMapLoad(settled);
     try {
       // A slug path fills #input-field only after the registry arrives.
       await initialTopicReady;
@@ -650,6 +673,7 @@ export async function handleAllMessages(topic, opts = {}) {
             window.__topicsReady = true;
             window.dispatchEvent(new Event("topics-ready"));
           }
+          settle();
         }
   };
   
