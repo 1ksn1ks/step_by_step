@@ -6,7 +6,8 @@
 // post or a drawing whose consensus time is a little after this device's
 // clock still shows. Posts are matched by their message's consensus
 // timestamp. The choice is remembered per topic on this device under the
-// keys today, week and month, and the feed and the map share it. A range
+// keys all, today, week and month, and the feed and the map share it. A
+// topic with nothing remembered yet is Last 30 days. A range
 // the feed or the map kept reads the clock when it is applied, so it does
 // not stay at the moment the filter was chosen, and a post that arrives
 // later is still inside.
@@ -25,6 +26,9 @@ export const TIME_FILTERS = Object.freeze([
 const KEYS = new Set(TIME_FILTERS.map((f) => f.key));
 const STORE = 'time-filter-v1';
 const STORE_MAX = 100;
+
+// A topic the user has not picked a range for. An explicit All is stored.
+export const DEFAULT_TIME_FILTER = 'month';
 
 export function isTimeFilter(key) {
   return KEYS.has(key);
@@ -126,13 +130,15 @@ function visitFor(storage) {
   return visits.get(storage);
 }
 
-// The filter remembered for a topic, 'all' when none.
+// The filter remembered for a topic. Nothing remembered is Last 30 days.
+// An empty topic id is 'all': there is no topic to remember a range for.
 export function timeFilterFor(topicId, storage = defaultStorage()) {
   const topic = String(topicId || '');
+  if (!topic) return 'all';
   const visit = visitFor(storage);
   if (visit.has(topic)) return visit.get(topic);
   const row = readAll(storage)[topic];
-  return row && isTimeFilter(row.key) ? row.key : 'all';
+  return row && isTimeFilter(row.key) ? row.key : DEFAULT_TIME_FILTER;
 }
 
 const listeners = new Set();
@@ -143,15 +149,15 @@ export function onTimeFilter(fn) {
 }
 
 // Remembers a topic's filter (newest STORE_MAX topics) and tells the feed
-// and the map. 'all' is stored by forgetting the topic.
+// and the map. 'all' is stored like the other keys ({ key, at }), so a
+// pick of All stays All after a reload.
 export function setTimeFilterFor(topicId, key, storage = defaultStorage()) {
   const topic = String(topicId || '');
   if (!topic || !isTimeFilter(key)) return;
   const before = timeFilterFor(topic, storage);
   visitFor(storage).set(topic, key);
   const all = readAll(storage);
-  delete all[topic];
-  if (key !== 'all') all[topic] = { key, at: Date.now() };
+  all[topic] = { key, at: Date.now() };
   const rows = Object.entries(all).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0));
   const kept = Object.fromEntries(rows.slice(0, STORE_MAX));
   try {

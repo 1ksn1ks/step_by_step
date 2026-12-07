@@ -659,17 +659,17 @@ test("the filter is remembered per topic, and the feed and the map hear the chan
   const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   const heard = [];
   const off = onTimeFilter((event) => heard.push(event));
-  assert.equal(timeFilterFor("0.0.5", storage), "all");
+  assert.equal(timeFilterFor("0.0.5", storage), "month");
   setTimeFilterFor("0.0.5", "today", storage);
   setTimeFilterFor("0.0.6", "month", storage);
   assert.equal(timeFilterFor("0.0.5", storage), "today");
   assert.equal(timeFilterFor("0.0.6", storage), "month");
-  assert.equal(timeFilterFor("0.0.7", storage), "all");
+  assert.equal(timeFilterFor("0.0.7", storage), "month");
   setTimeFilterFor("0.0.5", "today", storage);
   setTimeFilterFor("0.0.5", "nonsense", storage);
-  assert.deepEqual(heard, [{ topic: "0.0.5", key: "today" }, { topic: "0.0.6", key: "month" }], "only real changes are told");
+  assert.deepEqual(heard, [{ topic: "0.0.5", key: "today" }], "only real changes are told");
   setTimeFilterFor("0.0.5", "all", storage);
-  assert.equal(JSON.parse(store.get("time-filter-v1"))["0.0.5"], undefined, "All is stored by forgetting");
+  assert.equal(JSON.parse(store.get("time-filter-v1"))["0.0.5"].key, "all", "All is stored like the other keys");
   off();
   // A store that refuses writes (private mode) still keeps it for the visit.
   const refusing = { getItem: () => null, setItem: () => { throw new Error("quota"); } };

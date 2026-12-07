@@ -96,9 +96,9 @@ test("a chip shows its topic's remembered filter from its first paint, not All",
   setTimeFilterFor("0.0.101", "week");
   const ui = createTimeChip({ id: "t1", variant: "map", topic: () => "0.0.101" });
   assert.deepEqual(shows(ui), { label: "7d", spoken: "Time: Last 7 days", checked: ["week"], filter: "week" });
-  // A topic with nothing remembered is All, and that is what it shows.
+  // A topic with nothing remembered is Last 30 days, and that is what it shows.
   const fresh = createTimeChip({ id: "t2", variant: "feed", topic: () => "0.0.102" });
-  assert.deepEqual(shows(fresh), { label: "All", spoken: "Time: All", checked: ["all"], filter: "all" });
+  assert.deepEqual(shows(fresh), { label: "30d", spoken: "Time: Last 30 days", checked: ["month"], filter: "month" });
 });
 
 test("when the view's topic changes, refresh() shows the new topic's filter (coming back to one too)", () => {
@@ -110,9 +110,9 @@ test("when the view's topic changes, refresh() shows the new topic's filter (com
   topic = "0.0.202";
   ui.refresh();
   assert.deepEqual(shows(ui).checked, ["month"]);
-  topic = "0.0.203"; // never set: All
+  topic = "0.0.203"; // never set: Last 30 days
   ui.refresh();
-  assert.equal(shows(ui).label, "All");
+  assert.equal(shows(ui).label, "30d");
   topic = "0.0.201";
   ui.refresh();
   assert.equal(shows(ui).label, "24h");
@@ -126,7 +126,7 @@ test("a pick sets the filter of the chip's topic, and every chip on that topic f
   assert.equal(timeFilterFor("0.0.301"), "today");
   assert.equal(shows(map).label, "24h");
   assert.equal(shows(feed).label, "24h", "the feed's chip without a refresh");
-  assert.equal(shows(other).label, "All", "another topic keeps its own");
+  assert.equal(shows(other).label, "30d", "another topic keeps its own");
   assert.equal(parts(map).menu.hidden, true, "the pick closes the menu");
   // Back to All: shown, checked and stored the same way.
   pick(feed, "all");
@@ -141,7 +141,7 @@ test("opening the menu checks the topic's filter even if a repaint was missed", 
   setTimeFilterFor("0.0.401", "month");
   let topic = "0.0.402";
   const ui = createTimeChip({ id: "t7", variant: "feed", topic: () => topic });
-  assert.equal(shows(ui).label, "All");
+  assert.equal(shows(ui).label, "30d");
   topic = "0.0.401"; // no refresh()
   click(parts(ui).chip);
   assert.equal(parts(ui).menu.hidden, false);
@@ -169,6 +169,16 @@ test("no topic yet: the chip shows All and a pick stores nothing", () => {
   pick(ui, "today");
   assert.equal(timeFilterFor(""), "all");
   assert.equal(shows(ui).label, "All");
+});
+
+test("picking All stays All on a later visit of the same storage", () => {
+  const data = new Map();
+  const visit = () => ({
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, String(value)),
+  });
+  setTimeFilterFor("0.0.901", "all", visit());
+  assert.equal(timeFilterFor("0.0.901", visit()), "all");
 });
 
 // ── The map's topic (handleallmessages.js) ────────────────────────────
