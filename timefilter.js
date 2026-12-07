@@ -150,20 +150,24 @@ export function onTimeFilter(fn) {
 
 // Remembers a topic's filter (newest STORE_MAX topics) and tells the feed
 // and the map. 'all' is stored like the other keys ({ key, at }), so a
-// pick of All stays All after a reload.
-export function setTimeFilterFor(topicId, key, storage = defaultStorage()) {
+// pick of All stays All after a reload. opts.persist false keeps the
+// choice in this visit's map and still tells the listeners, and does not
+// write storage, so a reload keeps the saved range.
+export function setTimeFilterFor(topicId, key, storage = defaultStorage(), opts) {
   const topic = String(topicId || '');
   if (!topic || !isTimeFilter(key)) return;
   const before = timeFilterFor(topic, storage);
   visitFor(storage).set(topic, key);
-  const all = readAll(storage);
-  all[topic] = { key, at: Date.now() };
-  const rows = Object.entries(all).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0));
-  const kept = Object.fromEntries(rows.slice(0, STORE_MAX));
-  try {
-    if (storage) storage.setItem(STORE, JSON.stringify(kept));
-  } catch {
-    /* private mode: the choice holds until the page closes */
+  if (!opts || opts.persist !== false) {
+    const all = readAll(storage);
+    all[topic] = { key, at: Date.now() };
+    const rows = Object.entries(all).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0));
+    const kept = Object.fromEntries(rows.slice(0, STORE_MAX));
+    try {
+      if (storage) storage.setItem(STORE, JSON.stringify(kept));
+    } catch {
+      /* private mode: the choice holds until the page closes */
+    }
   }
   if (before === key) return;
   for (const fn of listeners) {

@@ -113,13 +113,15 @@ async function ensureTopic(topicId) {
 }
 
 // The post is older than the filter, so the map never drew it. All draws
-// it. The chip's listener reloads the map; when the feed is covering and
-// that listener leaves the map alone, load the topic here. Wait until that
-// load's drawings are in, the same promise handleAllMessages settles.
+// it for this visit only: a reload still has the saved range, or Last 30
+// days when nothing was saved. The chip's listener reloads the map; when
+// the feed is covering and that listener leaves the map alone, load the
+// topic here. Wait until that load's drawings are in, the same promise
+// handleAllMessages settles.
 async function revealOlder(topic) {
   if (!topic || timeFilterFor(topic) === 'all') return false;
   const serial = mapLoadSerial();
-  setTimeFilterFor(topic, 'all');
+  setTimeFilterFor(topic, 'all', undefined, { persist: false });
   toast.info('Showing All time to open this post');
   if (mapLoadSerial() === serial) await handleAllMessages(topic, { keepView: true });
   else await mapLoadSettled();
